@@ -23,8 +23,22 @@ def diagnostic_fields(schemas,pending,h):
     if registry:names.update(c.name for table in registry.tables.values() for c in table.columns)
     return names
 
+def expense_scope(args):
+    ref=args.get('draft_ref')
+    if args.get('records') is not None:
+        return ('edit',ref)
+    return ('append' if ref is not None else 'create',ref)
+
+
 class RepairLoop:
-    def __init__(self,h):self.h=h;self.plans=set();self.failures={};self.attempts=0
+    def __init__(self,h):self.h=h;self.plans=set();self.failures={};self.attempts=0;self.expense_target=None;self.expense_failure=None
+
+    def allows(self,call):
+        if self.expense_target is None or call['name']!='prepare_expenses':
+            return True
+        try:args=json.loads(call['arguments'])
+        except (ValueError,TypeError):return True
+        return not isinstance(args,dict) or expense_scope(args)==self.expense_target
 
     def feedback(self,call,result):
         if result.get('ok') is not False:return None
@@ -66,6 +80,9 @@ class RepairLoop:
         if plan in self.plans or self.failures[failure]>1:
             result['repair_stopped']='repeated_failure'
             return None
+        if name=='prepare_expenses':
+            self.expense_target=expense_scope(args)
+            self.expense_failure=result
         self.plans.add(plan);self.attempts+=1
         from .action_trace import emit,code
         emit('planning_repair',tool=code(name),error=code(error.split(':',1)[0] if isinstance(error,str) else None),attempt=self.attempts)

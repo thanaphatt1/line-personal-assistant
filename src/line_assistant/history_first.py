@@ -1007,7 +1007,7 @@ class HistoryFirstAssistant(Assistant):
                 **({'source_quote':next((r['text'][:200] for r in reversed(sources) if item and self._has_item(r['text'],item)),old.get('source_quote','') if old else '')} if self.semantic_enabled else {}),
                 'source_refs':list(dict.fromkeys((old['source_refs'] if old else [])+[r['source_ref'] for r in sources]+(date_basis.get('source_refs',[]) if date_basis.get('temporal') else [])))},missing,invalid,sources
 
-    def _prepare(self,args,*,interpreted_patch=False):
+    def _prepare(self,args,*,interpreted_patch=False,append_target=None):
         if self.raw_history_enabled and 'groups' in args:
             from .expense_proposals import prepare
             return prepare(self,args)
@@ -1148,7 +1148,7 @@ class HistoryFirstAssistant(Assistant):
                     return {'ok':False,'error':'reused_expense_fields_required','missing_fields':missing_copy,
                         'recovery':recovery(kind='assistant_arguments',required=missing_copy,tools=['prepare_expenses','resolve_temporal'])}
                 if not reusable:return {'ok':False,'error':'ambiguous_or_recorded_reference','clarification_required':True}
-            if sum(d['status']!='recorded' and d is not repairing_creation for d in self.state.drafts.values())>=MAX_DRAFTS:return {'ok':False,'error':'open_work_limit'}
+            if append_target is None and sum(d['status']!='recorded' and d is not repairing_creation for d in self.state.drafts.values())>=MAX_DRAFTS:return {'ok':False,'error':'open_work_limit'}
         if old and not self.raw_history_enabled and len(p.entries)!=len(old['entries']):return {'ok':False,'error':'complete_snapshot_required'}
         supplied=None
         if old and self.raw_history_enabled:
@@ -1228,7 +1228,7 @@ class HistoryFirstAssistant(Assistant):
         if len({e['entry_ref'] for e in entries})!=len(entries):invalid.append('duplicate_entry_reference')
         recoverable={'item_source':'item','amount_source':'amount','date_text_source':'date','date_source':'date','date_expression_unresolved':'date'}
         retained_issues=[]
-        if invalid and self.raw_history_enabled and not old and all(v.split('.')[-1] in recoverable for v in invalid):
+        if invalid and self.raw_history_enabled and not old and append_target is None and all(v.split('.')[-1] in recoverable for v in invalid):
             retained_issues=list(invalid)
             for issue in invalid:
                 i=int(re.search(r'entries\[(\d+)\]',issue)[1]);field=recoverable[issue.split('.')[-1]]
@@ -1259,7 +1259,14 @@ class HistoryFirstAssistant(Assistant):
                 return {'ok':True,'status':'already_recorded','read_only':True,'financial_write_authorized':False,'existing':present,
                         'absent':[{k:e[k] for k in ('item','amount','date')} for e in entries if e['entry_ref'] not in found]}
             checked=[{k:e[k] for k in ('item','amount','date')} for e in entries]
-        ref=p.draft_ref or 'draft_'+digest(self._active_event_id)[:20]
+        if append_target is not None:
+            from .pending_catalog import revalidate
+            old=revalidate(append_target,self._taxonomy())
+            offset=len(old['entries'])
+            shifted=[re.sub(r'^entries\[(\d+)\]',lambda m:f'entries[{offset+int(m[1])}]',f) for f in missing]
+            missing=[*old['missing_fields'],*shifted]
+            entries=[*deepcopy(old['entries']),*entries]
+        ref=old['draft_ref'] if old else 'draft_'+digest(self._active_event_id)[:20]
         expiry=min([datetime.fromisoformat(r['at'])+WINDOW for r in sources]+([datetime.fromisoformat(old['expires_at'])] if old else [self.clock()+WINDOW]))
         d={'draft_ref':ref,'owner_id':self.settings.owner_id,'version':old['version']+1 if old else repairing_creation['version']+1 if repairing_creation else 1,
            'entries':entries,'missing_fields':missing,'status':'needs_information' if missing else 'review',
@@ -1332,9 +1339,6 @@ class HistoryFirstAssistant(Assistant):
     @observed('tool_execution')
     def tool(self,call):
         output=self._tool(call)
-        if self.raw_history_enabled and call.get('name')=='patch_pending_records':
-            from .pending_records import contextualize
-            output=contextualize(self,call,output)
         if self.raw_history_enabled:
             from .validation_explanations import enrich
             from .expense_evidence import failed_request_sources
@@ -1365,11 +1369,8 @@ class HistoryFirstAssistant(Assistant):
                 from .relational import execute
                 return execute(self,args)
             if self.raw_history_enabled and name=='patch_pending_records':
-                from .pending_records import execute,PatchError,failure
-                d=self.state.drafts.get(args.get('draft_ref'))
-                if d and args.get('draft_version')==d['version'] and self._request_views.get(d['draft_ref'])==self._view(d):d['review']=None
-                try:return execute(self,args)
-                except PatchError as error:return failure(error)
+                from .pending_records import apply
+                return apply(self,args)
             from .table_workflow import NAMES as TABLE_NAMES
             if self.raw_history_enabled and self.table_flow.enabled and name in TABLE_NAMES:return self.table_flow.tool(name,args)
             if self.raw_history_enabled and name=='inspect_data_sources':
@@ -1398,7 +1399,16 @@ class HistoryFirstAssistant(Assistant):
                 output=execute(self,name,args)
                 return self.provisional_categories.observe(args,output) if name=='query_expenses' else output
             if name in self.calendar_flow.tool_names:return self.calendar_flow.tool(name,args)
-            if self.raw_history_enabled and name in {'prepare_expenses','prepare_item_enrollment'}:
+            if self.raw_history_enabled and name=='prepare_expenses' and 'records' in args:
+                records=args.pop('records')
+                if records is not None:
+                    if (any(args.get(key) for key in ('groups','entries','counts','context_numbers','only_if_absent'))
+                        or set(args)-{'draft_ref','draft_version','groups','entries','counts','context_numbers','only_if_absent'}):
+                        raise ValueError('expense_edit_conflicting_fields')
+                    from .pending_records import apply
+                    return apply(self,{'draft_ref':args.get('draft_ref'),
+                        'draft_version':args.get('draft_version'),'records':records},expense=True)
+            if self.raw_history_enabled and (name=='prepare_item_enrollment' or name=='prepare_expenses' and 'groups' not in args):
                 # Reads preserve old controls; attempted edits revoke the
                 # specifically bound old review even when validation rejects.
                 ref=args.get('draft_ref');d=self.state.drafts.get(ref)
@@ -2023,6 +2033,8 @@ class HistoryFirstAssistant(Assistant):
                 from .action_trace import arguments,snapshot,outcome
                 emit('tool_request',tool=code(call['name']),call_ref=ref(call.get('call_id')),arguments=arguments(call),state=snapshot(self))
                 if call['name']=='prepare_expenses' and any(exchange[0]['name']=='prepare_expenses' and exchange[1].get('ok') for exchange in exchanges):last={'ok':False,'error':'one_snapshot_per_turn'}
+                elif repair_allowed is not None and not repairs.allows(call):
+                    return self._finish(event,at,self._result(repairs.expense_failure))
                 else:last=self.tool(call)
                 emit('tool_result',tool=code(call['name']),call_ref=ref(call.get('call_id')),result=outcome(last),state=snapshot(self))
                 self.trace.append({'call':deepcopy(call),'result':deepcopy(last)})
@@ -2035,7 +2047,10 @@ class HistoryFirstAssistant(Assistant):
                     return self._finish(event,at,result)
                 if last.get('prepared_reply_result'):
                     return self._finish(event,at,Result(**last['prepared_reply_result']))
-                if last.get('ok'):repair_allowed=None;self._repair_reply=None
+                if last.get('ok'):
+                    if not (repairs.expense_failure and last.get('temporal_resolution')):
+                        repair_allowed=None
+                    self._repair_reply=None
                 if last.get('read_batch'):
                     emit('planning_transition',reason='source_results',step=step)
                     self._query_analysis_active=True;previous=(call,last);continue

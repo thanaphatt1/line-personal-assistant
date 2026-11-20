@@ -8,7 +8,7 @@ from state_records_hosted import RecordsProtocol
 from test_previous_expense_prices import turn,prepare
 from test_temporal_plans import resolve
 from test_calendar_temporal_occurrences import proposed
-from test_calendar_mvp import response
+from test_pending_records import expense_patch
 
 
 @pytest.fixture(autouse=True)
@@ -27,7 +27,7 @@ def change(item,field,value,quote):
         d=next(d for d in c['pending_records'] if d['domain']=='expense'
             and any(r['values']['item']==item for r in d['records']))
         record=next(r for r in d['records'] if r['values']['item']==item)
-        return response('patch_pending_records',{'draft_ref':d['draft_ref'],'draft_version':d['version'],
+        return expense_patch({'draft_ref':d['draft_ref'],'draft_version':d['version'],
             'records':[{'record_ref':record['record_ref'],'changes':[{'field':field,'value':value,
                 'source_text':quote,'source_ref':c['current_source_ref'],'temporal_ref':None}]}]})
     return plan

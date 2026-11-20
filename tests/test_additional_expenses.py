@@ -9,7 +9,7 @@ from line_assistant.transport import ApiError,OutcomeUnknown
 from test_raw_history import Harness,context
 from test_history_first import response
 from test_catalog_names_v09 import prepare,entry
-from test_pending_records import patch
+from test_pending_records import expense_patch,patch
 
 
 def setup_saved():
@@ -175,7 +175,7 @@ def test_signed_cold_restart_additional_payment_after_new_catalog_enrollment():
     turn(api,'Tablet Lyra 1370',create('Tablet Lyra',1370))
     def classify(body):
         c=context(body);pending=next(v for v in c['pending_records'] if v['records'][0]['values']['item']=='Tablet Lyra')
-        return response(name='patch_pending_records',args={'draft_ref':pending['draft_ref'],'draft_version':pending['version'],
+        return expense_patch({'draft_ref':pending['draft_ref'],'draft_version':pending['version'],
             'records':[{'record_ref':pending['records'][0]['record_ref'],'changes':[
                 {'field':'category','value':'Gadget','source_text':'Gadget','source_ref':c['current_source_ref']}]}]})
     review,_=turn(api,'เพิ่มใหม่หมวด Gadget',classify);assert review.status=='preview'

@@ -123,7 +123,7 @@ def test_patch_amount_evidence_failure_repairs_the_same_owned_rows_atomically():
     def repair(body):
         feedback = json.loads([r for r in body['input'] if r.get('type') == 'function_call_output'][-1]['output'])
         assert feedback['invalid_fields'] == ['entries[1].amount_source']
-        assert set(feedback['repair_feedback']['allowed_tools']) == {'patch_pending_records', 'resolve_temporal'}
+        assert set(feedback['repair_feedback']['allowed_tools']) == {'prepare_expenses', 'resolve_temporal'}
         assert 'prepare_expenses' not in {t['name'] for t in body['tools']}
         assert payments(h) == before and not h.sheets.entries
         return patch({0: [('date_text', 'เมื่อวาน', 'เมื่อวาน')],

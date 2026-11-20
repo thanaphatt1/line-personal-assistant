@@ -101,8 +101,9 @@ def test_synthetic_empty_category_update_returns_validation_in_one_call_and_pres
     expected={**before,'review':None}  # Existing policy revokes old save controls on a new turn.
     assert len(h.port.records)==calls+1 and current(h)==expected and h.state.draft_proofs==proof
     assert h.service._draft(before['draft_ref'])==expected and not h.sheets.entries
-    schema=next(t for t in h.port.records[-1]['request']['tools'] if t['name']=='prepare_expenses')['parameters']['properties']['entries']
-    assert schema['minItems']==1
+    schema=next(t for t in h.port.records[-1]['request']['tools'] if t['name']=='prepare_expenses')['parameters']['properties']
+    assert schema['entries']['minItems']==0
+    assert schema['records']['anyOf'][0]['minItems']==1
 
 @pytest.mark.parametrize('index,amount,item',[(0,75,'กาแฟ'),(1,110,'ค่ากระดาษ')])
 def test_sparse_updates_preserve_omitted_entries_and_all_unchanged_provenance(index,amount,item):

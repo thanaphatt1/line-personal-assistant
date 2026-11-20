@@ -1,9 +1,15 @@
 # Schema-driven conversation updates
 
-The planner completes or corrects pending expense, Calendar and generic-table
-records through `patch_pending_records`. This tool prepares a proposal. A new
-owner confirmation of its delivered review is still required for any provider
-mutation.
+The planner uses `prepare_expenses` to open an expense draft, append payments to
+the just-delivered expense review, or change existing pending expense rows.
+Calendar and generic-table changes use `patch_pending_records`. Provider changes
+require owner confirmation of the delivered review.
+
+An append supplies the draft reference and version of the displayed review and
+quotes the added payments. The server retains the existing rows, validates the
+new evidence and issues one review for the combined draft with fresh
+confirmation controls. The five-payment limit also applies after appending.
+To edit existing rows, supply `records` with the selected fields and evidence.
 
 ```mermaid
 flowchart LR
@@ -112,7 +118,9 @@ omit these fields retain their previous date resolution path.
 
 The server checks quotation existence, numeric values, field overlap and
 numeric coverage across the whole current message and selected historical
-portions. A duplicated numeric span needs an explicit per-payment occurrence
+portions. An amount or count quotation may include nearby wording to distinguish
+equal numbers, for example `61 บาท` or `2 รอบ`. It must identify a single complete
+number, whose original coordinates are used in the proof. A duplicated numeric span needs an explicit per-payment occurrence
 count covering exactly those entries; a batch count cannot authorize reuse.
 Distinct equal amounts keep distinct source occurrences. Numeric non-payment
 context requires an explicit explanation displayed in the bound review.

@@ -93,6 +93,9 @@ def build_raw_request(
     pending = pending_views(host)
     host._pending_record_views = {v["draft_ref"]: deepcopy(v) for v in pending}
     definitions_for_request = planner_tools(definitions_for_request, pending)
+    from .expense_proposals import append_review
+
+    append_target = append_review(host)
     definitions_for_request += pending_definitions(pending)
     from .response_realization import repair_exit_definition
 
@@ -145,6 +148,8 @@ def build_raw_request(
             **({"repair_feedback": response_feedback} if response_feedback else {}),
             "query_analysis_active": host._query_analysis_active,
             "pending_records": pending,
+            "expense_append_target": {"draft_ref": append_target["draft_ref"], "draft_version": append_target["version"]}
+            if append_target else None,
             "recent_recorded_expenses": semantic.recorded_expenses(host),
         },
     )

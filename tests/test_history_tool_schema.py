@@ -77,5 +77,8 @@ def test_actual_planner_request_keeps_item_writable_when_creation_refs_are_restr
     assert 'enum' not in group['item']
     assert 'enum' not in fields['note']
     if pending:
-        assert properties['draft_ref']['enum']==[None]
-        assert 'entry_ref' not in fields
+        assert properties['draft_ref']['anyOf'][0]['type']=='string'
+        assert 'records' in properties
+    else:
+        assert properties['draft_ref']=={'type':'null'}
+    assert 'entry_ref' not in fields

@@ -16,8 +16,10 @@ from pydantic import Field
 from .tables import Strict
 from .table_workflow import schema
 from .tool_errors import PlanningError
-from .language import BANGKOK, DIGITS, WORD_TOKEN, money_string, thai_integer
+from .language import BANGKOK, DIGITS, WORD_TOKEN, amounts, money_string, thai_integer
 from .history_context import digest
+
+MAX_EXPENSE_BATCH = 5
 
 
 class Quote(Strict):
@@ -37,7 +39,7 @@ class Group(Strict):
 class Record(Strict):
     group_ref: str
     amount: str | int | None = Field(description='Positive THB amount as digits, with at most two decimals; no currency text or arithmetic. Null only when genuinely missing.')
-    amount_source: Quote | None = Field(description='Quote just the original numeric amount for this occurrence. Reuse a numeric span only with an explicit occurrences count claim.')
+    amount_source: Quote | None = Field(description='Quote the original amount. Include nearby wording to distinguish repeated numbers if needed; the quote may contain only one number. Reuse a numeric span only with an explicit occurrences count claim.')
     reuse_previous_amount: bool = Field(default=False, description='True only when the current owner asks to repeat a saved payment using its earlier amount. Leave amount/amount_source null. The server looks up an unambiguous amount for this exact item on or before the proposed expense date, including that same day; unavailable or ambiguous history stays missing. This prepares another payment for review, never saves or edits the original.')
     date_source: Quote | None = Field(description='Literal date expression, including shared dates. First resolve the intended day from the dialogue; use date_ref when the day is implicit in a referenced expense/query. Null source with null date_ref defaults to Bangkok today only when no other day is selected. Resolve relative wording at the original source timestamp.')
     date_value: str | None = Field(default=None, description='ISO YYYY-MM-DD interpreted from date_source and that original message timestamp. Supply together with date_source to resolve clear wording in this same call. Never guess a genuinely ambiguous date: use date_ambiguous=true instead. Null when omitted, ambiguous or an offered date_ref is selected. This is a reviewed proposal, never consent.')
@@ -48,8 +50,8 @@ class Record(Strict):
 
 
 class Count(Strict):
-    source: Quote = Field(description='Quote only the original integer count, including Thai number words when applicable.')
-    entries: list[int] = Field(min_length=1, max_length=5, description='Zero-based entry indexes whose count this is.')
+    source: Quote = Field(description='Quote the original integer count, optionally with adjacent wording that identifies it. The quote may contain only one number.')
+    entries: list[int] = Field(min_length=1, max_length=MAX_EXPENSE_BATCH, description='Zero-based entry indexes whose count this is.')
     kind: Literal['occurrences', 'batch'] = Field(description='occurrences authorizes repeated use of one per-payment amount. batch only checks the total number of entries. Never interpret an aggregate total as a per-payment amount.')
 
 
@@ -59,20 +61,32 @@ class ContextNumber(Strict):
 
 
 class Proposal(Strict):
-    draft_ref: None
-    draft_version: None
-    groups: list[Group] = Field(min_length=1, max_length=5)
-    entries: list[Record] = Field(min_length=1, max_length=5)
+    draft_ref: str | None = Field(max_length=40)
+    draft_version: int | None = Field(ge=1)
+    groups: list[Group] = Field(min_length=1, max_length=MAX_EXPENSE_BATCH)
+    entries: list[Record] = Field(min_length=1, max_length=MAX_EXPENSE_BATCH)
     counts: list[Count] = Field(max_length=10)
     context_numbers: list[ContextNumber] = Field(max_length=16)
     only_if_absent: bool = Field(description='True only when owner requests checking saved records and preparing these payments only if absent. The server checks exact item/date/amount before creating a proposal. Never writes.')
 
 
-def definition(date_references=()):
+def definition(date_references=(), *, pending=False):
     parameters = schema(Proposal)
     parameters['properties']['entries']['items']['properties']['date_ref']['enum'] = [None, *[v['date_ref'] for v in date_references]]
+    if pending:
+        from .pending_records import Patch
+        properties = parameters['properties']
+        properties['records'] = {'anyOf': [schema(Patch)['properties']['records'], {'type': 'null'}],
+            'description': 'For editing existing rows, provide only changed fields with owner evidence, including delivered question answers. Otherwise null.'}
+        parameters['required'].append('records')
+        for key in ('groups', 'entries'):
+            properties[key]['minItems'] = 0
+    else:
+        for key in ('draft_ref', 'draft_version'):
+            parameters['properties'][key] = {'type': 'null'}
     return {'type': 'function', 'name': 'prepare_expenses', 'strict': True,
-        'description': 'Prepare NEW payments for owner review, never save. You interpret grouping and field ownership. Supply each payment as an entry referring to its item group. Literal values require exact original owner quotations. If an additional payment refers to a saved amount instead of quoting it, select reuse_previous_amount=true and leave amount/amount_source null: the server retrieves an unambiguous saved amount for that exact item and proposed day. Other missing values remain null. Keep repeated payments separate. Preserve full names; item may propose a catalog spelling but item_source always quotes the original name. Account for every number in the current message and chosen group portions as item, amount, date, note, count or explicit non-payment context. Do not invent evidence. Existing pending records use patch_pending_records.',
+        'description': 'Prepare expense drafts for review, never save. You interpret grouping and field ownership. Supply each payment as an entry referring to its item group. Literal values require exact original owner quotations. If an additional payment refers to a saved amount instead of quoting it, select reuse_previous_amount=true and leave amount/amount_source null: the server retrieves an unambiguous saved amount for that exact item and proposed day. Other missing values remain null. Keep repeated payments separate. Preserve full names; item may propose a catalog spelling but item_source always quotes the original name. Account for every number in the current message and chosen group portions as item, amount, date, note, count or explicit non-payment context. Do not invent evidence. '
+        + (' Create: use null draft_ref/version and records. Append: when the owner adds a payment to the just-shown expense review (including a short continuation such as “Metro 61 ด้วย”), use expense_append_target draft_ref/version, quote the new payments only, and set records=null. Edit: use the selected pending draft_ref/version and records, with groups, entries, counts and context_numbers empty and only_if_absent=false. Ask which draft when the target is unclear.' if pending else ''),
         'parameters': parameters}
 
 
@@ -106,19 +120,32 @@ def number(text):
 
 def numeric_quote(h, q, field):
     row = quote(h, q, field)
-    try: value = number(row['text'])
-    except (ValueError, ArithmeticError): fail('expense_numeric_quote_required', field)
+    try:
+        value = number(row['text'])
+    except (ValueError, ArithmeticError):
+        candidates = amounts(row['text'], list_separators=True)
+        if len(candidates) != 1 or candidates[0].value is None:
+            fail('expense_numeric_quote_required', field,
+                 ['Quote one complete original number. Include nearby wording to distinguish occurrences if needed.'])
+        candidate = candidates[0]
+        start = row['span'][0]
+        row = {**row, 'text': row['text'][candidate.start:candidate.end],
+               'span': [start + candidate.start, start + candidate.end]}
+        value = Decimal(candidate.value)
     original = h._owner_sources([row['source_ref']])[0]['text'].translate(DIGITS)
     a, b = row['span']
     # A quote cannot crop digits, decimal fractions or signed numbers. Commas
     # deliberately have no grouping meaning here: the model selects whether
     # they belong to one literal number or separate payment occurrences.
-    if (a and (original[a-1].isdigit() or original[a-1] in '.-−+')
+    if (a and (original[a-1].isdigit() or original[a-1] == '.')
+            or re.search(r'[-−+]\s*$', original[:a])
             or b < len(original) and (original[b].isdigit() or original[b] == '.')):
-        fail('expense_partial_numeric_quote', field)
+        fail('expense_partial_numeric_quote', field,
+             ['Use the full unsigned number at the intended occurrence. Choose a short original excerpt to distinguish it.'])
     if any(start <= a < b <= end and (start, end) != (a, b)
            for start, end in numeric_spans(original)):
-        fail('expense_partial_numeric_quote', field)
+        fail('expense_partial_numeric_quote', field,
+             ['Use the whole number at the intended occurrence, including all its digits or number words.'])
     return row, value
 
 
@@ -134,6 +161,8 @@ def numeric_spans(text):
 
 def compile_proposal(h, args):
     p = Proposal.model_validate(args)
+    if (p.draft_ref is None) != (p.draft_version is None):
+        raise ValueError('expense_draft_reference_required')
     groups = {}; all_portions = []; claims = []
     def resolved(q, field):
         row = quote(h, q, field)
@@ -235,12 +264,47 @@ def compile_proposal(h, args):
     return {'draft_ref': None, 'draft_version': None, 'entries': entries, 'only_if_absent': p.only_if_absent}, contexts
 
 
+def append_review(h):
+    """Select the live expense draft behind the last delivered preview."""
+    row, shown = h._presented_result()
+    if not shown or shown.status != 'preview':
+        return None
+    if getattr(h, 'production', False):
+        from .expense_storage import storage_scope
+        if h.state.event_workbooks.get(row['event']) != storage_scope(h.sheets):
+            return None
+    result = shown.data.get('tool_result', {})
+    try:
+        draft = h._draft(result.get('draft_ref'))
+    except (ValueError, KeyError):
+        return None
+    review = draft.get('review')
+    if (draft['status'] == 'review' and review and result.get('draft_version') == draft['version']
+        and shown.data.get('confirm_command') == f"ยืนยัน {draft['draft_ref']} {review['nonce']}"
+        and datetime.fromisoformat(h._current['at']) > datetime.fromisoformat(draft['updated_at'])):
+        return draft
+    return None
+
+
 def prepare(h, args):
     translated, contexts = compile_proposal(h, args)
+    target = None
+    if args.get('draft_ref') is not None:
+        target = append_review(h)
+        if (not target or target['draft_ref'] != args['draft_ref'] or target['version'] != args['draft_version']
+            or h._request_views.get(target['draft_ref']) != h._view(target)):
+            raise ValueError('expense_append_review_required')
+        if len(target['entries']) + len(translated['entries']) > MAX_EXPENSE_BATCH:
+            raise ValueError('expense_append_limit')
+        if args['only_if_absent']:
+            raise ValueError('expense_append_conditional_unsupported')
+        if any(not any(v['source_ref'] == h._current['source_ref'] for v in context['portions'])
+            for context in contexts):
+            raise ValueError('expense_append_current_source_required')
     before = getattr(h, '_literal_expense', None)
     try:
         h._literal_expense = contexts
-        return h._prepare(translated)
+        return h._prepare(translated, append_target=target)
     finally:
         h._literal_expense = before
 

@@ -54,7 +54,7 @@ def definitions(base,available,date_references=(),*,previous_prices=False):
         p=t['parameters']['properties']
         if t['name']=='prepare_expenses':
             from .expense_proposals import definition
-            t.clear();t.update(definition(date_references))
+            t.clear();t.update(definition(date_references, pending=bool(available)))
             continue
         if t['name']=='prepare_item_enrollment':
             steps=['show_choices']

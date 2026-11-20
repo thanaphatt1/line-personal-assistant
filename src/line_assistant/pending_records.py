@@ -141,12 +141,8 @@ def views(h):
     return result
 
 
-def contextualize(h,call,output):
+def contextualize(h,args,output):
     if output.get('ok') is not False:return output
-    import json
-    try:args=json.loads(call['arguments'])
-    except (ValueError,TypeError,KeyError):return output
-    if not isinstance(args,dict):return output
     view=getattr(h,'_pending_record_views',{}).get(args.get('draft_ref'))
     if not view or view['version']!=args.get('draft_version'):return output
     from .validation_explanations import REASONS
@@ -167,10 +163,13 @@ def contextualize(h,call,output):
 
 
 def definitions(available):
-    if not available:return []
+    targets=[v['draft_ref'] for v in available if v['domain']!='expense']
+    if not targets:return []
+    parameters=schema(Patch)
+    parameters['properties']['draft_ref']['enum']=targets
     return [{'type':'function','name':NAME,'strict':True,
-        'description':'Prepare field changes to owned pending records using pending_records schema. Literal fields copy owner facts; choice fields permit semantic selection of a declared value with literal owner evidence. Omitted fields/records retain facts. Never saves or confirms.',
-        'parameters':schema(Patch)}]
+        'description':'Prepare field changes to non-expense pending records using pending_records schema. Expense drafts use prepare_expenses. Literal fields copy owner facts; choice fields permit semantic selection of a declared value with literal owner evidence. Omitted fields/records retain facts. Never saves or confirms.',
+        'parameters':parameters}]
 
 
 def planner_tools(base,available):
@@ -185,8 +184,8 @@ def planner_tools(base,available):
     for tool in result:
         name=tool['name'];properties=tool['parameters'].get('properties',{})
         if name=='prepare_item_enrollment':
-            tool['description']='Legacy compatibility tool. For current pending name/category changes use patch_pending_records with all requested changed fields and semantic choices from pending_records.'
-        if name in {'prepare_expenses','prepare_calendar_event','prepare_table_change'}:
+            tool['description']='Legacy compatibility tool. For current pending name/category changes use prepare_expenses with records containing all requested changed fields and semantic choices from pending_records.'
+        if name in {'prepare_calendar_event','prepare_table_change'}:
             for key in ['draft_ref','draft_version']:
                 if key in properties:properties[key]['enum']=[None]
             tool['description']='Create a NEW draft/proposal. Correct or complete existing pending records with patch_pending_records. '+tool['description']
@@ -419,6 +418,20 @@ def execute(h,args):
         if view['domain']=='calendar_batch':return h.calendar_flow.tool('prepare_calendar_events',{'batch_ref':p.draft_ref,'batch_version':p.draft_version,'events':events},interpreted_patch=True,field_evidence=sources)
         return h.calendar_flow.tool('prepare_calendar_event',events[0],interpreted_patch=True,field_evidence=sources)
     raise PatchError('patch_unsupported_domain',kind='unsupported')
+
+
+def apply(h,args,*,expense=False):
+    ref=args.get('draft_ref')
+    draft=h.state.drafts.get(ref) if isinstance(ref,str) else None
+    if expense and not draft:
+        raise ValueError('draft_unavailable')
+    if draft and args.get('draft_version')==draft['version'] and h._request_views.get(ref)==h._view(draft):
+        draft['review']=None
+    try:output=execute(h,args)
+    except PatchError as error:output=failure(error)
+    if expense and 'recovery' in output:
+        output['recovery']['allowed_tools']=['prepare_expenses','resolve_temporal']
+    return contextualize(h,args,output)
 
 
 def failure(error):

@@ -13,7 +13,7 @@ from line_assistant.history_persistence import history_snapshot, restore_history
 from test_catalog_names_v09 import harness
 from test_history_first import response
 from test_raw_history import context
-from test_pending_records import patch
+from test_pending_records import expense_patch, patch
 
 
 @pytest.fixture(autouse=True)
@@ -59,6 +59,8 @@ def call(args, *, inspect=None):
         # All scripted current-protocol calls must match the actual active
         # strict schema, unlike legacy compatibility test helpers.
         offered = next(t for t in body['tools'] if t['name'] == 'prepare_expenses')
+        if 'records' in offered['parameters']['properties']:
+            value.setdefault('records', None)
         assert set(value) == set(offered['parameters']['properties'])
         assert all(set(e) == set(offered['parameters']['properties']['entries']['items']['properties']) for e in value['entries'])
         if inspect: inspect(body, value)
@@ -168,12 +170,68 @@ def test_invalid_count_cannot_authorize_duplicate_amount(kind, indexes):
     assert send(h, text, args).status != 'preview' and not h.state.drafts
 
 
-@pytest.mark.parametrize('amount,quote_text', [('1240.50', '1,240.50'), ('61', '๖๑'), ('61', 'หกสิบเอ็ด')])
+@pytest.mark.parametrize('amount,quote_text', [('1240.50', '1,240.50'), ('61', '๖๑'), ('61', 'หกสิบเอ็ด'),
+    ('61', '61 บาท')])
 def test_numeric_evidence_normalizes_without_inferring_its_payment_role(amount, quote_text):
     h = harness(('Metro',)); text = 'Metro ' + quote_text
     args = proposal([group('g', 'Metro', text)], [record('g', amount, amount_source=q(quote_text))])
     result = send(h, text, args)
     assert result.status == 'preview' and Decimal(h.draft()['entries'][0]['amount']) == Decimal(amount)
+
+
+@pytest.mark.parametrize('text,excerpt,amount,code', [
+    ('Metro 61 บาท', '1 บาท', 1, 'expense_partial_numeric_quote'),
+    ('Metro 61.50 บาท', '50 บาท', 50, 'expense_partial_numeric_quote'),
+    ('Metro − 61 บาท', '61 บาท', 61, 'expense_partial_numeric_quote'),
+    ('Metro หกสิบเอ็ดบาท', 'สิบเอ็ดบาท', 11, 'expense_partial_numeric_quote'),
+    ('Metro 61 บาท 2 รอบ', '61 บาท 2 รอบ', 61, 'expense_numeric_quote_required'),
+])
+def test_numeric_excerpt_rejects_partial_signed_or_multiple_numbers(text, excerpt, amount, code):
+    h = harness(('Metro',))
+    args = proposal([group('g', 'Metro', text)], [record('g', amount, amount_source=q(excerpt))])
+    assert send(h, text, args).status == 'clarification'
+    assert h.service.trace[0]['result']['error'] == code
+    assert not h.state.drafts and not h.sheets.entries
+
+
+def test_contextual_numeric_quotes_distinguish_date_count_and_repeated_payments():
+    from fastapi.testclient import TestClient
+    from test_production_history import Hosted
+
+    api = Hosted()
+    for row, name in enumerate(('Metro', 'Shuttle', 'Scooter'), 25):
+        for col, value in enumerate((name, 'Transportation', ''), 1):
+            api.google.cells[('Database', row, col)] = value
+    text = 'วันที่ 12 มี Metro 67 2 รอบ Shuttle 31 Shuttle 33 Scooter 21 บาท'
+    args = proposal([
+        group('rail', 'Metro', 'Metro 67 2 รอบ'),
+        group('van', 'Shuttle', 'Shuttle 31 Shuttle 33'),
+        group('bike', 'Scooter', 'Scooter 21 บาท'),
+    ], [record(ref, amount, date='วันที่ 12', amount_source=q(excerpt))
+        for ref, amount, excerpt in [('rail', 67, 'Metro 67'), ('rail', 67, '67'),
+                                    ('van', 31, 'Shuttle 31'), ('van', 33, 'Shuttle 33'),
+                                    ('bike', 21, '21 บาท')]],
+        counts=[{'source': q('2 รอบ'), 'entries': [0, 1], 'kind': 'occurrences'}])
+
+    with TestClient(api.app(raw_history_enabled=True)) as client:
+        review, _ = api.send_text(client, text, call(args))
+    assert review.status == 'preview', review
+    assert not api.google.sheet_writes
+    rows = review.data['tool_result']['entries']
+    assert [(r['item'], r['amount'], r['date']) for r in rows] == [
+        ('Metro', '67', '2026-10-12'), ('Metro', '67', '2026-10-12'),
+        ('Shuttle', '31', '2026-10-12'), ('Shuttle', '33', '2026-10-12'),
+        ('Scooter', '21', '2026-10-12')]
+    proofs = [r['amount_occurrence'] for r in rows]
+    assert [text[slice(*p['span'])] for p in proofs] == ['67', '67', '31', '33', '21']
+    assert len({p['occurrence_ref'] for p in proofs}) == 5
+
+    with TestClient(api.app(raw_history_enabled=True)) as client:
+        saved, event = api.send_text(client, review.data['confirm_command'])
+    assert saved.status == 'recorded' and len(saved.data['entries']) == 5
+    with TestClient(api.app(raw_history_enabled=True)) as client:
+        assert api.send(client, deepcopy(event)).status_code == 200
+    assert api.google.sheet_writes == 1
 
 
 def test_numeric_item_names_and_literal_notes_are_separate_from_money():
@@ -260,7 +318,7 @@ def test_missing_amount_offer_remains_available_through_the_pending_schema():
     def accept(body):
         c = context(body); view = c['pending_records'][0]; row = view['records'][0]
         choice = next(f for f in row['fields'] if f['name'] == 'previous_price_ref')['choices'][0]
-        return response(name='patch_pending_records', args={'draft_ref': view['draft_ref'], 'draft_version': view['version'],
+        return expense_patch({'draft_ref': view['draft_ref'], 'draft_version': view['version'],
             'records': [{'record_ref': row['record_ref'], 'changes': [{'field': 'previous_price_ref', 'value': choice,
                 'source_text': 'ใช้ยอดเดิม', 'source_ref': c['current_source_ref'], 'temporal_ref': None}]}]})
     reviewed, _ = turn(api, 'ใช้ยอดเดิม', accept)
@@ -347,3 +405,117 @@ def test_groups_can_be_interleaved_without_requiring_adjacent_prices():
     assert result.status == 'preview', result
     assert [(e['item'], e['amount']) for e in h.draft()['entries']] == [('Metro', '61'), ('Shuttle', '27'), ('Metro', '19')]
     assert not h.sheets.entries
+
+
+@pytest.mark.parametrize('typed_save', [False, True])
+def test_additional_payment_extends_delivered_review_and_saves_the_whole_batch_once(typed_save):
+    h = harness(('Metro', 'Shuttle', 'Coffee', 'Software'))
+    text = 'Metro 35 Shuttle 143 Coffee 166.50'
+    initial = proposal(
+        [group('a', 'Metro', 'Metro 35'), group('b', 'Shuttle', 'Shuttle 143'),
+         group('c', 'Coffee', 'Coffee 166.50')],
+        [record('a', 35), record('b', 143), record('c', '166.50')])
+    first = send(h, text, initial)
+    assert first.status == 'preview', first
+    before = deepcopy(h.draft())
+
+    args = proposal([group('d', 'Software', 'Software 699')], [record('d', 699)])
+    args.update(draft_ref=before['draft_ref'], draft_version=before['version'])
+    def inspect(body, values):
+        assert context(body)['expense_append_target'] == {
+            'draft_ref': values['draft_ref'], 'draft_version': values['draft_version']}
+        assert 'patch_pending_records' not in {t['name'] for t in body['tools']}
+    appended = h.send('Software 699 ด้วย', call(args, inspect=inspect))
+    assert appended.status == 'preview', appended
+    assert len(h.state.drafts) == 1 and not h.sheets.entries
+    assert h.draft()['version'] == before['version'] + 1
+    assert h.draft()['entries'][:3] == before['entries']
+    assert sum(Decimal(e['amount']) for e in h.draft()['entries']) == Decimal('1043.50')
+
+    if not typed_save:
+        assert h.send(first.data['confirm_command']).status == 'stale'
+    event = h.event('บันทึก' if typed_save else appended.data['confirm_command'])
+    assert h.service.handle(event).status == 'recorded'
+    assert h.service.handle(deepcopy(event)).status == 'recorded'
+    assert len(h.sheets.entries) == 4
+
+
+@pytest.mark.parametrize('target', ['background', 'stale_version', 'interrupted'])
+def test_append_rejects_review_that_is_no_longer_the_current_target(target):
+    h = harness(('Metro', 'Shuttle', 'Software'))
+    first = proposal([group('a', 'Metro', 'Metro 35')], [record('a', 35)])
+    assert send(h, 'Metro 35', first).status == 'preview'
+    background = deepcopy(h.draft())
+    second = proposal([group('b', 'Shuttle', 'Shuttle 143')], [record('b', 143)])
+    result = send(h, 'Shuttle 143', second)
+    assert result.status == 'preview'
+    latest = result.data['tool_result']
+    args = proposal([group('c', 'Software', 'Software 699')], [record('c', 699)])
+    args.update(draft_ref=latest['draft_ref'], draft_version=latest['draft_version'])
+    if target == 'background':
+        args.update(draft_ref=background['draft_ref'], draft_version=background['version'])
+    elif target == 'stale_version':
+        args['draft_version'] += 1
+    else:
+        h.send('พักก่อน', response(text='ได้ครับ'))
+    before = deepcopy(h.state.drafts)
+    result = send(h, 'Software 699 ด้วย', args)
+    assert result.data['tool_result']['error'] == 'expense_append_review_required'
+    assert h.state.drafts == before and not h.sheets.entries
+
+
+def test_signed_webhook_appends_after_cold_restore_and_bare_save_commits_both():
+    from test_previous_expense_prices import PriceHosted, turn
+    from fastapi.testclient import TestClient
+
+    api = PriceHosted()
+    def saved_rows():
+        return sorted((row, value) for (tab, row, col), value in api.google.cells.items()
+                      if tab == 'All Expenses' and row > 1 and col == 2)
+
+    before = saved_rows()
+    initial = proposal([group('a', 'Spotify', 'Spotify 35')], [record('a', 35)])
+    first, _ = turn(api, 'Spotify 35', call(initial))
+    assert first.status == 'preview', first
+    shown = first.data['tool_result']
+    args = proposal([group('b', 'YouTube', 'YouTube 699')], [record('b', 699)])
+    args.update(draft_ref=shown['draft_ref'], draft_version=shown['draft_version'])
+    appended, _ = turn(api, 'YouTube 699 ด้วย', call(args))
+    assert appended.status == 'preview', appended
+    assert len(api.drafts()) == 1 and saved_rows() == before
+    assert [row['amount'] for row in appended.data['tool_result']['entries']] == ['35', '699']
+    saved, event = turn(api, 'บันทึก')
+    assert saved.status == 'recorded'
+    after = saved_rows()
+    assert [value for _, value in after[len(before):]] == ['Spotify', 'YouTube']
+    with TestClient(api.app()) as web:
+        assert api.send(web, deepcopy(event)).status_code == 200
+    assert saved_rows() == after
+
+
+def test_repairing_a_new_payment_cannot_switch_to_an_existing_draft():
+    h = harness(('Metro', 'Software'))
+    initial = proposal([group('a', 'Metro', 'Metro 35')], [record('a', 35)])
+    assert send(h, 'Metro 35', initial).status == 'preview'
+    before = deepcopy(h.draft())
+    corrected = proposal([group('b', 'Software', 'Software 699')], [record('b', 699)])
+    incorrect = deepcopy(corrected)
+    incorrect['entries'][0]['amount'] = 698
+    corrected.update(draft_ref=before['draft_ref'], draft_version=before['version'])
+
+    result = h.send('Software 699', call(incorrect), call(corrected))
+    assert result.status != 'preview'
+    assert h.draft() == before and len(h.state.drafts) == 1 and not h.sheets.entries
+
+
+def test_append_cannot_prepare_a_batch_larger_than_the_storage_limit():
+    h = harness(('Metro', 'Software'))
+    text = 'Metro 11 12 13 14 15'
+    initial = proposal([group('a', 'Metro', text)], [record('a', amount) for amount in range(11, 16)])
+    assert send(h, text, initial).status == 'preview'
+    before = deepcopy(h.draft())
+    extra = proposal([group('b', 'Software', 'Software 699')], [record('b', 699)])
+    extra.update(draft_ref=before['draft_ref'], draft_version=before['version'])
+    result = send(h, 'Software 699 ด้วย', extra)
+    assert result.data['tool_result']['error'] == 'expense_append_limit'
+    assert h.draft() == before and not h.sheets.entries

@@ -44,6 +44,7 @@ EXPENSE = (
     'use literal full names, preserve their evidence when proposing a catalog correction, and keep notes separate. '
     'A new unknown name needs an owner-selected category from the offered choices; do not infer one from its meaning. '
     'An additional payment remains new even when its facts come from a completed payment. '
+    'Append follow-up payments to expense_append_target. Use prepare_expenses records for edits, including delivered question answers. '
     'Read pending work without creating a review; request review only when the owner asks to prepare saving.'
 )
 
@@ -70,7 +71,7 @@ RELATIONS = (
 )
 
 PENDING = (
-    'Pending changes: use patch_pending_records for the selected current draft and only changed fields or members. '
+    'Pending changes: use patch_pending_records for the selected Calendar or table draft and only changed fields or members. '
     'When the owner answers delivered_question, use its answer_fields alongside other facts for that record. '
     'Leave unanswered questions open. '
     'Follow explicit changes of task or target. '

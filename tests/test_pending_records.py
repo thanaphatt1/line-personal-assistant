@@ -22,6 +22,11 @@ def pending():
     return h
 
 
+def expense_patch(args):
+    return response(name='prepare_expenses',args={
+        'groups':[],'entries':[],'counts':[],'context_numbers':[],'only_if_absent':False,**args})
+
+
 def patch(values,*,domain='expense',mutate=None):
     """values: record ordinal -> (field, interpreted value, literal span)."""
     def decide(body):
@@ -32,7 +37,7 @@ def patch(values,*,domain='expense',mutate=None):
                 {'field':f,'value':v,'source_text':text,'source_ref':context['current_source_ref']} for f,v,text in changes]}
             for i,changes in values.items()]}
         if mutate:mutate(args)
-        value=response(name=NAME,args=args)
+        value=expense_patch(args) if domain=='expense' else response(name=NAME,args=args)
         value['output'][0]['call_id']='patch_'+digest([args,len(body['input'])])[:20]
         return value
     return decide
@@ -58,9 +63,9 @@ def test_model_schema_exposes_shared_patch_and_creation_only_legacy_refs():
         c=json.loads(body['input'][0]['content'])
         assert [r['ordinal'] for r in c['pending_records'][0]['records']]==[1,2]
         tools={t['name']:t for t in body['tools']}
-        assert NAME in tools
+        assert NAME not in tools
         assert 'Legacy compatibility' in tools['prepare_item_enrollment']['description']
-        assert tools['prepare_expenses']['parameters']['properties']['draft_ref']['enum']==[None]
+        assert 'records' in tools['prepare_expenses']['parameters']['properties']
         assert tools['prepare_table_change']['parameters']['properties']['draft_ref']['enum']==[None]
         return response(text='synthetic read only')
     h.send('ขอดูความสามารถ',inspect)
@@ -153,8 +158,8 @@ def test_bad_argument_is_returned_with_schema_then_repaired_in_the_same_turn():
         output=json.loads(next(v['output'] for v in body['input'] if v.get('type')=='function_call_output'))
         feedback=output['repair_feedback']
         assert feedback['kind']=='assistant_arguments' and feedback['pending_records']
-        assert feedback['allowed_tools']==[NAME,'resolve_temporal']
-        assert {t['name'] for t in body['tools']}=={NAME,'resolve_temporal'}
+        assert feedback['allowed_tools']==['prepare_expenses','resolve_temporal']
+        assert {t['name'] for t in body['tools']}=={'prepare_expenses','resolve_temporal'}
         return patch({0:[('category','Food/Grocery','อาหาร')]})(body)
     r=h.send('อาหาร',patch({0:[('category','Food/Grocery','อาหาร')]},mutate=corrupt),repaired)
     assert r.status=='clarification' and active(h)['entries'][0]['mapping']['category']=='Food/Grocery'
