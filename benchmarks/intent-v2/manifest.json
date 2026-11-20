@@ -340,7 +340,7 @@
     "tests/fixtures/table_registry.json": "d2de7b3076710bb7b5ceaeae41a4cd137c27084e358a069277ab692778aa6f0b",
     "pyproject.toml": "27c906f82a196717f771f6b0f7b4f0a18ee24cff7bb6f5b3927239ca077a1673",
     "requirements-ci.txt": "19a18585b04a5c605d3730710f8d01ffbd26ee6065312fd28ac77b1961f0c0b4",
-    "requirements.lock": "541807f02efce8b354dfa4a19cebc0cca607e51f697fc1ad3540d164f0745248",
+    "requirements.lock": "5f21cfea697b534abe49fbe5428265f9ba95ea92354b288c8b22430426c2337c",
     "requirements-quality.lock": "3165dbb00e3a19ce54df5e0bbf7384063dc38a35320d3c0bb9bf876b70cc2283",
     "scripts/semantic_oracle.py": "1ab85ebdf421229e8bcf1ce0ece1dd8b67187ef1fbe50bac886e154ed164589d",
     "scripts/semantic_harness.py": "88a30e2b91dbdd705dcad51a2ae7a3ac545b6e9d351644473ade2ccb07511d3b",
