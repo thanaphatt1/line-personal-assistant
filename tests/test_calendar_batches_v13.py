@@ -149,6 +149,25 @@ def test_unknown_absent_second_event_blocks_more_posts_and_removal():
     again=h.send('ตรวจผลชุดนัด');assert again.status=='uncertain' and provider.posts==2
     removed=control(h,'ยกเลิกนัดที่สอง','remove',[2]);assert removed.status=='clarification' and provider.posts==2
 
+def test_check_button_cannot_start_a_prepared_child(monkeypatch):
+    h=Harness();review=two(h,True)
+    original=h.app._resume
+
+    def interrupt_before_effect(key):
+        if h.state.actions[key].kind=='create_event':
+            raise ProviderFailure('Synthetic interruption before starting the event')
+        return original(key)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(h.app,'_resume',interrupt_before_effect)
+        with pytest.raises(ProviderFailure):
+            h.send(review.data['confirm_command'])
+
+    ref=batch(h)['batch_ref']
+    check=h.event(f'c2|check|{ref}',postback=True)
+    assert h.app.handle(check).status=='in_progress'
+    assert h.provider.posts==0
+
 def test_foreign_offset_still_blocks_a_multi_event_request():
     h=Harness();r=prepare(h,SYNTH+' เวลา 8:00-17:00 ทั้งสองวัน JST',[
         {'title':'อบรมภาพดาว','date_text':'22 Oct','time_text':'8:00','end_time_text':'17:00'},

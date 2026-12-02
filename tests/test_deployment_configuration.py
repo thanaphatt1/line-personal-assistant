@@ -63,7 +63,15 @@ class ConfiguredHosted(Hosted):
             # to this test's independently configured deployment.
             from line_assistant.pilot_config import MAIN_WORKBOOK_ID
             changed = str(request.url).replace(TARGET['PILOT_SPREADSHEET_ID'], MAIN_WORKBOOK_ID)
-            translated = httpx.Request(request.method, changed, headers=request.headers, content=request.content)
+            if request.method == 'POST' and request.url.path.endswith(':batchUpdate') and not request.url.path.endswith('/values:batchUpdate'):
+                body = json.loads(request.content)
+                for operation in body['requests']:
+                    append = operation.get('appendCells')
+                    if append:
+                        append['sheetId'] = {501: 101, 502: 102}.get(append['sheetId'], append['sheetId'])
+                translated = httpx.Request(request.method, changed, json=body)
+            else:
+                translated = httpx.Request(request.method, changed, headers=request.headers, content=request.content)
             result = super().handle(translated)
             body = deepcopy(result.json())
             if 'spreadsheetId' in body:

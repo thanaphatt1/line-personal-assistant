@@ -1,10 +1,11 @@
 """Signed factory, fake metadata/Google/LINE/model, real production fences."""
 from copy import deepcopy
+from datetime import timedelta
 import json,socket
 import httpx,pytest
 from fastapi.testclient import TestClient
 from test_calendar_factory import Hosted
-from test_calendar_mvp import response
+from test_calendar_mvp import NOW,response
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
@@ -17,6 +18,75 @@ def proposed(body,count=2):
         values.append({'draft_ref':None,'draft_version':None,'title':'กิจกรรมทดสอบ'+chr(65+i),'date_text':str(22+i)+' Oct','time_text':'8:00','end_date_text':None,'end_time_text':'17:00','duration_text':None,'source_refs':[c['current_source_ref']]})
     return response('prepare_calendar_events',{'batch_ref':None,'batch_version':None,'events':values})
 def text(count=2):return 'เพิ่มนัด '+' และ '.join(str(22+i)+' Oct กิจกรรมทดสอบ'+chr(65+i) for i in range(count))+' เวลา 8:00-17:00 ทั้งหมด'
+
+def expense(body):
+    context=json.loads(body['input'][0]['content'])
+    return response('prepare_expenses',{'draft_ref':None,'draft_version':None,'entries':[
+        {'entry_ref':None,'item':'กาแฟ','amount':50,'note':None,'date_text':'วันนี้','date_ref':None,
+         'source_refs':[context['current_source_ref']]}]})
+
+def test_expense_confirmation_closes_expired_partial_calendar_batch_after_restart():
+    from state_records_hosted import RecordsHosted
+
+    api=RecordsHosted();api.now=NOW
+    with TestClient(api.app()) as client:
+        review,_=api.turn(client,text(4),lambda body:proposed(body,4))
+        partial,_=api.turn(client,review.data['confirm_command'])
+        assert partial.status=='in_progress' and api.calendar.posts==2
+    api.now+=timedelta(days=2)
+    with TestClient(api.app()) as client:
+        review,_=api.turn(client,'กาแฟ 50 บาทวันนี้',expense)
+        assert review.status=='preview',review
+    calls=list(api.calendar_requests)
+    with TestClient(api.app()) as client:
+        saved,event=api.turn(client,'บันทึก')
+        assert saved.status=='recorded',saved
+    with TestClient(api.app()) as client:
+        assert api.send(client,deepcopy(event)).status_code==200
+    actions=api.snapshot()['actions'].values()
+    calendar_batch=next(action for action in actions if action['kind']=='calendar_batch')
+    assert calendar_batch['status']=='completed' and calendar_batch['result']['status']=='expired'
+    assert api.calendar_requests==calls and api.calendar.posts==2 and api.google.sheet_writes==1
+
+def test_expired_calendar_batch_with_unknown_child_still_blocks_save_and_offers_check():
+    api=Hosted();original=api.calendar.request
+    def lose_second(request):
+        if request.method=='POST' and api.calendar.posts==1:
+            api.calendar.fail_before_create=True
+        return original(request)
+
+    api.calendar.request=lose_second
+    with TestClient(api.app()) as client:
+        review,_=api.turn(client,text(4),lambda body:proposed(body,4))
+        assert api.send(client,api.event(review.data['confirm_command'])).status_code==503
+    api.now+=timedelta(days=2)
+    with TestClient(api.app()) as client:
+        review,_=api.turn(client,'กาแฟ 50 บาทวันนี้',expense)
+        assert review.status=='preview',review
+        calls=list(api.calendar_requests)
+        blocked,_=api.turn(client,'บันทึก')
+        assert blocked.status=='uncertain' and api.calendar_requests==calls
+        assert 'กิจกรรมทดสอบA' in blocked.message
+        button=blocked.data['line_message']['contents']['footer']['contents'][0]['action']
+        assert button['label']=='ตรวจผล'
+        checked,_=api.turn(client,button['data'],postback=True)
+        assert checked.status=='uncertain' and api.calendar.posts==2 and api.google.sheet_writes==0
+
+def test_confirmation_after_calendar_recovery_shows_fresh_expense_preview():
+    api=Hosted()
+    with TestClient(api.app()) as client:
+        review,_=api.turn(client,text(4),lambda body:proposed(body,4))
+        partial,_=api.turn(client,review.data['confirm_command'])
+        assert partial.status=='in_progress'
+        api.now+=timedelta(days=2)
+        old,_=api.turn(client,'กาแฟ 50 บาทวันนี้',expense)
+        closed,_=api.turn(client,'ตรวจผลชุดนัด')
+        assert closed.status=='expired'
+        fresh,_=api.turn(client,'ยืนยัน')
+        assert fresh.status=='preview' and 'กาแฟ' in fresh.message and api.google.sheet_writes==0
+        assert fresh.data['confirm_command']!=old.data['confirm_command']
+        saved,_=api.turn(client,'ยืนยัน')
+        assert saved.status=='recorded' and api.google.sheet_writes==1 and api.calendar.posts==2
 
 def test_signed_batch_delivery_cold_confirmation_and_replay():
     api=Hosted()

@@ -470,6 +470,52 @@ class CalendarBatches:
             d=self.child(m['ref']);d['status']='committing';self.f.seal(d)
         self.h.state.claims[self.h._active_event_id].action_key=key;self.h.state.checkpoint();self.h.phase_hook('calendar_batch_prepared',key)
         return self.resume(key)
+    def close_expired_partial(self,key,action):
+        """Close a batch using durable child evidence without calling Calendar."""
+        metadata = action.metadata
+        if (action.kind != 'calendar_batch' or not metadata.get('calendar_batch') or not self.f.enabled
+                or action.deadline > self.h.clock() or metadata.get('calendar_id') != self.f.calendar_id
+                or metadata.get('payload_hash') != digest([self.h.settings.owner_id, self.f.calendar_id, action.payload])):
+            return False
+        try:
+            batch = deepcopy(self.get(metadata['batch_ref'], active=False))
+            if batch['status'] != 'committing' or batch.get('action_key') != key:
+                return False
+            unattempted = False
+            for member in action.payload['members']:
+                draft = self.child(member['ref'])
+                if draft['batch_ref'] != batch['batch_ref'] or draft['version'] != member['version']:
+                    return False
+                child = self.h.state.actions.get(member['key'])
+                if child is None and draft['status'] == 'committing' and payload_hash(draft) == member['payload_hash']:
+                    # The child record is checkpointed before any provider call.
+                    unattempted = True
+                    continue
+                if (child is None or child.status != 'completed' or not child.result
+                        or child.result.status != 'created' or draft['status'] != 'recorded'
+                        or child.metadata.get('calendar_batch_parent') != key or child.payload != member['payload']):
+                    return False
+        except (KeyError, ValueError):
+            return False
+        if not unattempted:
+            return False
+        self.stop(action,batch,'expired')
+        return True
+
+    def blocked_result(self,action,result):
+        ref = action.metadata.get('batch_ref')
+        try:
+            batch = self.get(ref, active=False)
+        except ValueError:
+            return result
+        if batch['status'] != 'committing' or not self.f.enabled:
+            return result
+        titles = ', '.join(dict.fromkeys(member['payload']['title'] for member in action.payload['members']))
+        from .conversation_ui import render_actions, utf16_limit
+        message = f'ยังยืนยันผลชุดนัด «{utf16_limit(titles, 160)}» ไม่ได้ครับ กดตรวจผลก่อนบันทึกรายการใหม่'
+        button = {'type':'postback','label':'ตรวจผล','data':f'c2|check|{ref}','displayText':'ตรวจผลชุดนัด'}
+        return Result(result.status,message,{**result.data,'line_message':render_actions(message,[button])})
+
     def resume(self,key,*,start_unattempted=True):
         a=self.h.state.actions[key];m=a.metadata
         if a.status=='completed':return deepcopy(a.result)
@@ -481,7 +527,7 @@ class CalendarBatches:
             child=self.h.state.actions.get(item['key'])
             if child and child.status=='completed' and child.result and child.result.status=='created':continue
             if child is None and a.deadline<=self.h.clock():return self.stop(a,b,'expired')
-            if processed>=2 or child is None and not start_unattempted:
+            if processed>=2 or not start_unattempted and (child is None or child.status=='prepared'):
                 self.h.state.checkpoint();return self.progress(a,'in_progress')
             processed+=1
             if not child:
@@ -524,6 +570,16 @@ class CalendarBatches:
         return Result(status,message,{'domain':'calendar','batch_ref':action.payload['batch_ref'],'created_refs':created,'pending_refs':pending,'needs_reconciliation':status=='uncertain',
                                       **({'created_events':events,'calendar_label':self.f.label} if complete else {})})
     def control(self,text):
+        check = re.fullmatch(r'c2\|check\|(calset_[a-f0-9]{20})', text)
+        if check and self.h._active_event_kind == 'postback':
+            try:
+                batch = self.get(check[1], active=False)
+            except ValueError:
+                return Result('stale','ชุดนัดนี้ไม่มีผลที่ต้องตรวจแล้วครับ',{'domain':'calendar'})
+            key = batch.get('action_key')
+            if batch['status'] != 'committing' or not key or key not in self.h.state.actions:
+                return Result('stale','ชุดนัดนี้ไม่มีผลที่ต้องตรวจแล้วครับ',{'domain':'calendar'})
+            return self.resume(key,start_unattempted=False)
         if self.text_confirmation(text):
             if self.h._active_event_kind!='text':return Result('stale','ปุ่มชุดนัดไม่ถูกต้อง',{'domain':'calendar'})
             return self.confirm_latest_delivered()

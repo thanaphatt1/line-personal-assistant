@@ -577,6 +577,10 @@ class HistoryFirstAssistant(Assistant):
         try:self._draft(d['draft_ref'])
         except (ValueError,KeyError):return Result('stale','รายการหรือข้อมูลที่ผ่านการตรวจสอบเปลี่ยนแล้ว')
         _,shown=self._presented_result();review=d.get('review')
+        if (self.semantic_enabled and shown and shown.status=='expired' and shown.data.get('domain')=='calendar'
+                and shown.data.get('batch_ref') and d['status']=='review' and review
+                and datetime.fromisoformat(self._current['at'])>datetime.fromisoformat(d['updated_at'])):
+            return self._result(semantic.review(self,d))
         if after_read and shown and shown.status!='preview':shown=self._read_confirmable_preview()
         command='ยืนยัน '+d['draft_ref']+' '+review['nonce'] if review else None
         if (d['status']!='review' or not command or not shown or shown.status!='preview'
@@ -1724,6 +1728,19 @@ class HistoryFirstAssistant(Assistant):
         shown=re.sub(r'(ยืนยัน draft_[a-f0-9]{20}) [a-f0-9]{16}',r'\1 [owner confirmation omitted]',result.message)
         self.state.append('assistant',event,at,text=shown)
         return super()._receipt(event,fingerprint,result)
+
+    def _blocked_action(self):
+        while (key := super()._blocked_action()) is not None:
+            if not self.calendar_flow.batches.close_expired_partial(key,self.state.actions[key]):
+                return key
+        return None
+
+    def _uncertain(self,key):
+        result=super()._uncertain(key)
+        action=self.state.actions.get(key) if key else None
+        if action and action.kind=='calendar_batch' and action.metadata.get('calendar_batch'):
+            return self.calendar_flow.batches.blocked_result(action,result)
+        return result
 
     def _confirm(self,ref,nonce):
         try:self._draft(ref)
