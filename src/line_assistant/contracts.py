@@ -29,7 +29,7 @@ class Transaction(Contract):
 
 
 class AddTransactions(Contract):
-    entries: list[Transaction] = Field(min_length=1, max_length=20)
+    entries: list[Transaction] = Field(min_length=1)
 
 
 class SpendingSummary(Contract):

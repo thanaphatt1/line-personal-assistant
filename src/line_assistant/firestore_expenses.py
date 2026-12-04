@@ -23,6 +23,7 @@ from .transport import ApiError, LiveDisabled, NotReady, OutcomeUnknown, WriteBl
 
 SCHEMA = 1
 PAGE_SIZE = 100
+MAX_ATOMIC_WRITES = 32
 
 
 def fields(value):
@@ -331,7 +332,8 @@ class FirestoreExpenseStore:
         if (not key.startswith(self.target.owner_id + ':') or not action or action.kind != kind
                 or action.payload != payload or action.status != 'executing' or action.deadline <= self.state.clock()):
             raise LiveDisabled('Exact executing owner-confirmed business action required')
-        config = self.state.client.http.config
+        http = self.state.client.http
+        config = http.config
         if (kind in {'edit_saved_expense','delete_saved_expense'} and (not config.saved_expense_enabled or config.saved_expense_concurrency != 'firestore_transaction')
                 or kind=='delete_saved_expense' and not config.saved_expense_delete_enabled
                 or kind == 'save_proposed_mapping' and (not config.provisional_mapping_enabled or not config.provisional_categories_enabled
@@ -344,8 +346,11 @@ class FirestoreExpenseStore:
             if (m.get('owner') != self.target.owner_id or m.get('workbook') != self.scope_id
                     or m.get('payload_hash') != digest(payload)):
                 raise LiveDisabled('Business action metadata binding changed')
-        elif not 1 <= len(payload.get('entries', [])) <= 5:
-            raise LiveDisabled('Confirmed business batch exceeds five expenses')
+        else:
+            count = len(payload.get('entries', []))
+            reviewed_expense_workflow = config.mode == 'production' and getattr(http, 'raw_history_enabled', False)
+            if not count or not reviewed_expense_workflow and count > 5:
+                raise LiveDisabled('Confirmed business batch is outside the expense limit')
         return action
 
     def _fence(self, tx):
@@ -464,7 +469,7 @@ class FirestoreExpenseStore:
             updates.append(self._update(self._operation_name(key), {'schema_version': SCHEMA,
                 'owner_hash': self.target.owner_hash, 'scope_hash': digest(self.scope_id), 'kind': kind,
                 'payload_hash': digest(payload), 'result': json.dumps(result, ensure_ascii=False, sort_keys=True)}, {'exists': False}))
-            if len(updates) > 32 or len(json.dumps(updates).encode()) > 200_000:
+            if len(updates) > MAX_ATOMIC_WRITES or len(json.dumps(updates).encode()) > 200_000:
                 raise WriteBlocked('Business transaction exceeds fixed write/byte bound')
             self._action(kind, payload, key)
             if self.state is not None and self._tx_leases.get(tx, self.state.clock()) <= self.state.clock():

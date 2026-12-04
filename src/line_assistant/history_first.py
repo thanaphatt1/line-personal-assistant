@@ -97,6 +97,9 @@ class Prepare(Args):
     entries:list[ExpenseData]=Field(default_factory=list,max_length=5)
     only_if_absent:bool=False
 
+class ReviewedExpensePreparation(Prepare):
+    entries:list[ExpenseData]=Field(default_factory=list)
+
 class Lookup(Args):
     kind:str
     query:str=Field(max_length=200)
@@ -166,7 +169,8 @@ def parse_response(value,*,max_input_tokens=MAX_INPUT_TOKENS_BOUND,allowed_tools
             if not isinstance(raw,str):reject('arguments_bound')
             try:argument_bytes=len(raw.encode())
             except UnicodeError:reject('invalid_arguments_encoding')
-            if argument_bytes>8192:reject('arguments_bound')
+            full_expense_review = max_output_tokens==PLANNER_MAX_OUTPUT_TOKENS and item['name']=='prepare_expenses'
+            if argument_bytes>(64*1024 if full_expense_review else 8192):reject('arguments_bound')
             def pairs(rows):
                 if len(dict(rows))!=len(rows):reject('duplicate_json_keys')
                 return dict(rows)
@@ -1015,7 +1019,8 @@ class HistoryFirstAssistant(Assistant):
         if self.raw_history_enabled and 'groups' in args:
             from .expense_proposals import prepare
             return prepare(self,args)
-        p=Prepare.model_validate(args)
+        preparation=ReviewedExpensePreparation if self.raw_history_enabled else Prepare
+        p=preparation.model_validate(args)
         literal=getattr(self,'_literal_expense',None)
         self._previous_price_refs={e.previous_price_ref for e in p.entries if e.previous_price_ref is not None}
         self._name_plans={};self._group_date_answer=False
@@ -1278,6 +1283,11 @@ class HistoryFirstAssistant(Assistant):
            'review':None,'catalog_hash':digest([[r.item,r.category,r.subcategory] for r in self._taxonomy().rows])}
         if not missing:
             payload=self._payload(d)
+            if self.raw_history_enabled:
+                from .firestore_expenses import FirestoreExpenseStore, MAX_ATOMIC_WRITES
+                if (isinstance(self.sheets, FirestoreExpenseStore)
+                        and len(payload['entries'])+len(payload.get('catalog',[]))+2>MAX_ATOMIC_WRITES):
+                    return {'ok':False,'error':'expense_storage_capacity'}
             d['review']={'nonce':secrets.token_hex(8),'payload_hash':digest(payload),'catalog_hash':d['catalog_hash'],'at':self._current['at']}
         self.state.drafts[ref]=d
         self._seal(d)
@@ -1633,7 +1643,15 @@ class HistoryFirstAssistant(Assistant):
             else:notices=['ใช้วันที่เดียวกับรายจ่ายที่ยืนยันก่อนหน้า'] if any(e.get('date_basis',{}).get('confirmed_event') for e in d['entries']) else []
             message=f'ตรวจสอบรายการ:\n{rows}\n'+''.join(v+'\n' for v in notices)+instruction
             data={'tool_result':tool_output,'confirm_command':command,**({'review_notices':notices} if notices else {})}
-            if self.semantic_enabled:data['line_message']=semantic.render_actions(message,semantic.actions(self,d))
+            if self.semantic_enabled:
+                from .conversation_ui import ReviewTooLarge
+                try:
+                    data['line_message']=semantic.render_actions(message,semantic.actions(self,d))
+                except ReviewTooLarge:
+                    d['review']=None
+                    self._seal(d)
+                    return Result('clarification','รายการยาวเกินกว่าจะแสดงให้ตรวจครบใน LINE ครับ ลองแบ่งเป็นข้อความสั้นลง',
+                                  {'tool_result':{'ok':False,'error':'expense_review_capacity'}})
             return Result('preview',message,data)
         if tool_output and not tool_output.get('ok'):return Result('clarification',model_text or 'ข้อมูลยังไม่ผ่านการตรวจสอบ กรุณาระบุให้ชัดเจน',{'tool_result':tool_output})
         if tool_output and tool_output.get('status')=='needs_information':
@@ -1735,6 +1753,39 @@ class HistoryFirstAssistant(Assistant):
                 return key
         return None
 
+    def _is_expense_reset(self,text):
+        return self._active_event_kind=='text' and re.fullmatch(r'reset|เริ่มใหม่|รีเซ็ต(?:รายจ่าย)?',text,re.IGNORECASE) is not None
+
+    def _reset_expenses(self,stamp):
+        drafts={ref:draft for ref,draft in self.state.drafts.items() if draft['status']!='recorded'}
+        pending=self.state.pending
+        legacy_expense=pending is not None and pending.kind in {'item','new_item','expense_draft','expense_preview','conversation'}
+        if (any(datetime.fromisoformat(draft['updated_at'])>=datetime.fromisoformat(self._current['at']) for draft in drafts.values())
+                or legacy_expense and pending.source_timestamp>=stamp):
+            return Result('stale','คำขอเริ่มใหม่มาก่อนร่างล่าสุดครับ ผมจึงเก็บร่างล่าสุดไว้')
+        # Close Calendar batches that can already be settled from durable proof.
+        self._blocked_action()
+        prepared=[]
+        for key,action in self.state.actions.items():
+            if action.status=='completed':
+                continue
+            if action.status!='prepared' or action.kind not in {'add_transactions','catalog_expense'}:
+                return self._uncertain(key)
+            prepared.append(action)
+        for action in prepared:
+            # The executing marker is checkpointed before any provider write.
+            # Keep the completed cancellation so the old webhook cannot retry it.
+            action.status='completed'
+            action.result=Result('cancelled','ยกเลิกการบันทึกที่ยังไม่เริ่มแล้วครับ',{'expense_reset':True})
+        for ref in drafts:
+            self.state.drafts.pop(ref)
+            self.state.draft_proofs.pop(ref)
+        if legacy_expense:
+            self.state.pending=None
+        if drafts or legacy_expense or prepared:
+            return Result('cancelled','ล้างร่างรายจ่ายที่ยังไม่ได้บันทึกแล้วครับ ส่งรายการใหม่ได้เลย')
+        return Result('answer','ไม่มีร่างรายจ่ายที่ค้างครับ ส่งรายการใหม่ได้เลย')
+
     def _uncertain(self,key):
         result=super()._uncertain(key)
         action=self.state.actions.get(key) if key else None
@@ -1787,6 +1838,7 @@ class HistoryFirstAssistant(Assistant):
 
     @observed('reply_finalize')
     def _finalize_result(self,event,result):
+        if result.data.get('expense_reset'):return result
         if result.data.get('domain') in {'catalog_alias','record_source','activity_label'} or result.data.get('record_action_focus') or result.data.get('record_action_selection'):return result
         from .clarifications import compact
         result=compact(self,result)
@@ -1830,6 +1882,10 @@ class HistoryFirstAssistant(Assistant):
             if original and original[0]==event and isinstance(original[1],str):shown_text=original[1]
         self._current={'role':'user','source_ref':source_ref(event),'text':shown_text,'at':at.isoformat()}
         self.state.append('user',event,at,text=shown_text)
+        if self._is_expense_reset(text):
+            result=self._reset_expenses(stamp)
+            result.data['expense_reset']=True
+            return self._finish(event,at,result)
         record_control=self.record_actions.control(text)
         if record_control is not None:return self._finish(event,at,record_control)
         alias_control=self.catalog_aliases.control(text)

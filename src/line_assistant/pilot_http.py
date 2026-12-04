@@ -227,7 +227,8 @@ class PilotHttp:
                     if action.kind == 'catalog_expense' and (not self.config.conversation_enabled or not self.state.holder):
                         continue
                     args = AddTransactions.model_validate({'entries': action.payload['entries']})
-                    if not 1 <= len(args.entries) <= 5:
+                    reviewed_expense_workflow = self.config.mode == 'production' and getattr(self, 'raw_history_enabled', False)
+                    if not reviewed_expense_workflow and len(args.entries) > 5:
                         continue
                     if self.canary:
                         run = self.canary.current()

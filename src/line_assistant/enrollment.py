@@ -12,8 +12,8 @@ class Mapping(BaseModel):
 
 class Enrollment(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
-    entries: list[Transaction] = Field(min_length=1, max_length=5)
-    catalog: list[Mapping] = Field(min_length=1, max_length=5)
+    entries: list[Transaction] = Field(min_length=1)
+    catalog: list[Mapping] = Field(min_length=1)
 
     def checked(self):
         AddTransactions(entries=self.entries)

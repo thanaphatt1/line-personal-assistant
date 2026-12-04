@@ -19,9 +19,6 @@ from .tool_errors import PlanningError
 from .language import BANGKOK, DIGITS, WORD_TOKEN, amounts, money_string, thai_integer
 from .history_context import digest
 
-MAX_EXPENSE_BATCH = 5
-
-
 class Quote(Strict):
     source_ref: str
     text: str = Field(min_length=1, max_length=2000)
@@ -32,7 +29,7 @@ class Group(Strict):
     group_ref: str = Field(min_length=1, max_length=40)
     item: str | None = Field(max_length=200, description='Full item name, preserving internal words/spaces, or a proposed real catalog spelling. Null only when genuinely missing.')
     item_source: Quote | None
-    sources: list[Quote] = Field(min_length=1, max_length=16,
+    sources: list[Quote] = Field(min_length=1,
         description='Exact portions belonging to this item group, including separate portions in the same message when groups are interleaved. Different groups cannot overlap. Shared global dates/counts may be outside groups.')
 
 
@@ -51,7 +48,7 @@ class Record(Strict):
 
 class Count(Strict):
     source: Quote = Field(description='Quote the original integer count, optionally with adjacent wording that identifies it. The quote may contain only one number.')
-    entries: list[int] = Field(min_length=1, max_length=MAX_EXPENSE_BATCH, description='Zero-based entry indexes whose count this is.')
+    entries: list[int] = Field(min_length=1, description='Zero-based entry indexes whose count this is.')
     kind: Literal['occurrences', 'batch'] = Field(description='occurrences authorizes repeated use of one per-payment amount. batch only checks the total number of entries. Never interpret an aggregate total as a per-payment amount.')
 
 
@@ -63,10 +60,10 @@ class ContextNumber(Strict):
 class Proposal(Strict):
     draft_ref: str | None = Field(max_length=40)
     draft_version: int | None = Field(ge=1)
-    groups: list[Group] = Field(min_length=1, max_length=MAX_EXPENSE_BATCH)
-    entries: list[Record] = Field(min_length=1, max_length=MAX_EXPENSE_BATCH)
-    counts: list[Count] = Field(max_length=10)
-    context_numbers: list[ContextNumber] = Field(max_length=16)
+    groups: list[Group] = Field(min_length=1)
+    entries: list[Record] = Field(min_length=1)
+    counts: list[Count]
+    context_numbers: list[ContextNumber]
     only_if_absent: bool = Field(description='True only when owner requests checking saved records and preparing these payments only if absent. The server checks exact item/date/amount before creating a proposal. Never writes.')
 
 
@@ -85,7 +82,7 @@ def definition(date_references=(), *, pending=False):
         for key in ('draft_ref', 'draft_version'):
             parameters['properties'][key] = {'type': 'null'}
     return {'type': 'function', 'name': 'prepare_expenses', 'strict': True,
-        'description': 'Prepare expense drafts for review, never save. You interpret grouping and field ownership. Supply each payment as an entry referring to its item group. Literal values require exact original owner quotations. If an additional payment refers to a saved amount instead of quoting it, select reuse_previous_amount=true and leave amount/amount_source null: the server retrieves an unambiguous saved amount for that exact item and proposed day. Other missing values remain null. Keep repeated payments separate. Preserve full names; item may propose a catalog spelling but item_source always quotes the original name. Account for every number in the current message and chosen group portions as item, amount, date, note, count or explicit non-payment context. Do not invent evidence. '
+        'description': 'Prepare all requested payments in one draft for review, never save. You interpret grouping and field ownership. Supply each payment as an entry referring to its item group, and reference every group. For “Metro 60 2 trips”, use one group and two amount-60 entries, both quoting “60”. Use an occurrences count with a separate “2 trips” quote and both entry indexes. A quote for an amount or count cannot include both numbers. Literal values require exact original owner quotations. If an additional payment refers to a saved amount instead of quoting it, select reuse_previous_amount=true and leave amount/amount_source null: the server retrieves an unambiguous saved amount for that exact item and proposed day. Other missing values remain null. Keep repeated payments separate. Preserve full names; item may propose a catalog spelling but item_source always quotes the original name. Account for every number in the current message and chosen group portions as item, amount, date, note, count or explicit non-payment context. Do not invent evidence. '
         + (' Create: use null draft_ref/version and records. Append: when the owner adds a payment to the just-shown expense review (including a short continuation such as “Metro 61 ด้วย”), use expense_append_target draft_ref/version, quote the new payments only, and set records=null. Edit: use the selected pending draft_ref/version and records, with groups, entries, counts and context_numbers empty and only_if_absent=false. Ask which draft when the target is unclear.' if pending else ''),
         'parameters': parameters}
 
@@ -227,7 +224,8 @@ def compile_proposal(h, args):
         contexts.append({'fields': fields, 'portions': portions, 'date_ambiguous':record.date_ambiguous,
             'reuse_previous_amount':record.reuse_previous_amount,
             **({'date_resolution':resolution} if resolution else {})})
-    if set(groups) != {e.group_ref for e in p.entries}: fail('expense_unused_group', 'groups')
+    if set(groups) != {e.group_ref for e in p.entries}:
+        fail('expense_unused_group', 'groups', ['Include every requested payment as an entry and reference every supplied group.'])
     money_proofs = [c['fields']['amount'] for c in contexts if c['fields'].get('amount')]
     other_proofs = [c['fields'][k] for c in contexts for k in ['item', 'date', 'note'] if c['fields'].get(k)]
     if any(overlaps(a, b) for a in money_proofs for b in other_proofs): fail('expense_field_overlap', 'entries')
@@ -294,8 +292,6 @@ def prepare(h, args):
         if (not target or target['draft_ref'] != args['draft_ref'] or target['version'] != args['draft_version']
             or h._request_views.get(target['draft_ref']) != h._view(target)):
             raise ValueError('expense_append_review_required')
-        if len(target['entries']) + len(translated['entries']) > MAX_EXPENSE_BATCH:
-            raise ValueError('expense_append_limit')
         if args['only_if_absent']:
             raise ValueError('expense_append_conditional_unsupported')
         if any(not any(v['source_ref'] == h._current['source_ref'] for v in context['portions'])

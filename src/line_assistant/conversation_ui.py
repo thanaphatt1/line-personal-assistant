@@ -2,6 +2,9 @@
 import hashlib
 import json
 
+class ReviewTooLarge(ValueError):
+    """The full review does not fit in its LINE Flex message."""
+
 def version(pending):
     raw = json.dumps(pending.payload, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
@@ -37,5 +40,5 @@ def render_actions(text, actions):
             for i,paragraph in enumerate(text.split('\n\n')) for chunk in text_chunks(paragraph) if chunk]},
         'footer': {'type': 'box', 'layout': 'vertical', 'spacing': 'sm', 'contents': buttons}}}
     if len(json.dumps(result, ensure_ascii=False, separators=(',', ':')).encode()) > 30000:
-        raise ValueError('Complete review exceeds one Flex bubble; split the batch')
+        raise ReviewTooLarge('Complete review exceeds one Flex bubble; split the batch')
     return result

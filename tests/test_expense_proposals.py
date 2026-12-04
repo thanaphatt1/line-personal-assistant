@@ -234,6 +234,50 @@ def test_contextual_numeric_quotes_distinguish_date_count_and_repeated_payments(
     assert api.google.sheet_writes == 1
 
 
+@pytest.mark.parametrize('multiline', [False, True])
+@pytest.mark.parametrize('backend', ['sheets', 'firestore'])
+def test_signed_seven_payment_batch_preserves_counts_date_and_replay(multiline, backend):
+    from fastapi.testclient import TestClient
+    from expense_storage_hosted import StorageHosted
+
+    api = StorageHosted(backend)
+    for row, name in enumerate(('Rail', 'Bike', 'Shuttle', 'Kiosk'), 25):
+        for column, value in enumerate((name, 'Transportation', ''), 1):
+            api.google.cells[('Database', row, column)] = value
+    if backend == 'firestore':
+        api.seed_business_fixture()
+
+    if multiline:
+        portions = ['Rail 64 2 เที่ยว', 'Bike 24 และ 31', 'Shuttle 31 และ 34', 'Kiosk 9']
+        count = '2 เที่ยว'
+        bike_second, van_second = 'และ 31', 'และ 34'
+    else:
+        portions = ['Rail 64 สองรอบ', 'Bike 24 Bike 31', 'Shuttle 31 Shuttle 34', 'Kiosk 9 บาท']
+        count = 'สองรอบ'
+        bike_second, van_second = 'Bike 31', 'Shuttle 34'
+    text = 'วันที่ 12 มี ' + ('\n' if multiline else ' ').join(portions)
+    expected = [('Rail', 64, '64'), ('Rail', 64, '64'), ('Bike', 24, 'Bike 24'),
+                ('Bike', 31, bike_second), ('Shuttle', 31, 'Shuttle 31'),
+                ('Shuttle', 34, van_second), ('Kiosk', 9, 'Kiosk 9')]
+    args = proposal([group(name, name, portion) for name, portion in zip(('Rail', 'Bike', 'Shuttle', 'Kiosk'), portions)],
+        [record(name, amount, date='วันที่ 12', amount_source=q(excerpt)) for name, amount, excerpt in expected],
+        counts=[{'source': q(count), 'entries': [0, 1], 'kind': 'occurrences'}])
+
+    with TestClient(api.app()) as client:
+        preview, _ = api.turn(client, text, call(args))
+    assert preview.status == 'preview' and api.expense_writes == 0, preview
+    entries = preview.data['tool_result']['entries']
+    assert [(e['item'], e['amount'], e['date']) for e in entries] == [
+        (name, str(amount), '2026-10-12') for name, amount, _ in expected]
+    assert len({e['amount_occurrence']['occurrence_ref'] for e in entries}) == 7
+    with TestClient(api.app()) as client:
+        saved, event = api.turn(client, preview.data['confirm_command'])
+    assert saved.status == 'recorded' and len(saved.data['entries']) == 7
+    with TestClient(api.app()) as client:
+        assert api.send(client, deepcopy(event)).status_code == 200
+    assert api.expense_writes == 1
+
+
 def test_numeric_item_names_and_literal_notes_are_separate_from_money():
     h = harness(('Bus 56',)); text = 'Bus 56 61 บาท note จุดที่ 9'
     args = proposal([group('g', 'Bus 56', 'Bus 56 61 บาท')],
@@ -508,14 +552,95 @@ def test_repairing_a_new_payment_cannot_switch_to_an_existing_draft():
     assert h.draft() == before and len(h.state.drafts) == 1 and not h.sheets.entries
 
 
-def test_append_cannot_prepare_a_batch_larger_than_the_storage_limit():
+def test_append_keeps_the_entire_review_beyond_the_old_limit():
     h = harness(('Metro', 'Software'))
-    text = 'Metro 11 12 13 14 15'
-    initial = proposal([group('a', 'Metro', text)], [record('a', amount) for amount in range(11, 16)])
+    amounts = range(11, 32)
+    text = 'Metro ' + ' '.join(str(amount) for amount in amounts)
+    initial = proposal([group('a', 'Metro', text)], [record('a', amount) for amount in amounts])
     assert send(h, text, initial).status == 'preview'
     before = deepcopy(h.draft())
     extra = proposal([group('b', 'Software', 'Software 699')], [record('b', 699)])
     extra.update(draft_ref=before['draft_ref'], draft_version=before['version'])
     result = send(h, 'Software 699 ด้วย', extra)
-    assert result.data['tool_result']['error'] == 'expense_append_limit'
-    assert h.draft() == before and not h.sheets.entries
+    assert result.status == 'preview'
+    assert h.draft()['entries'][:-1] == before['entries']
+    assert h.draft()['entries'][-1]['amount'] == '699' and not h.sheets.entries
+
+
+@pytest.mark.parametrize('backend', ['sheets', 'firestore'])
+def test_signed_full_day_review_saves_more_than_twenty_in_one_write(backend):
+    from fastapi.testclient import TestClient
+    from expense_storage_hosted import StorageHosted
+
+    api = StorageHosted(backend)
+    amounts = list(range(30, 55))
+    payments = 'กาแฟ ' + ' '.join(str(amount) for amount in amounts)
+    text = 'วันที่ 12 ' + payments
+    args = proposal([group('coffee', 'กาแฟ', payments)],
+        [record('coffee', amount, date='วันที่ 12') for amount in amounts])
+
+    def confirm_extended_arguments(_body, value):
+        assert len(json.dumps(value, ensure_ascii=False).encode()) > 8192
+
+    with TestClient(api.app()) as client:
+        preview, _ = api.turn(client, text, call(args, inspect=confirm_extended_arguments))
+    assert preview.status == 'preview' and api.expense_writes == 0, preview
+    assert [int(entry['amount']) for entry in preview.data['tool_result']['entries']] == amounts
+    with TestClient(api.app()) as client:
+        saved, event = api.turn(client, 'บันทึก')
+    assert saved.status == 'recorded' and len(saved.data['refs']) == len(amounts)
+    with TestClient(api.app()) as client:
+        assert api.send(client, deepcopy(event)).status_code == 200
+    assert api.expense_writes == 1
+
+
+def test_reset_keeps_saved_expenses_and_revokes_the_old_button_after_restart():
+    from fastapi.testclient import TestClient
+    from expense_storage_hosted import StorageHosted
+
+    api = StorageHosted('sheets')
+    def coffee(amount):
+        text = f'กาแฟ {amount}'
+        return text, call(proposal([group('coffee', 'กาแฟ', text)], [record('coffee', amount)]))
+
+    with TestClient(api.app()) as client:
+        api.turn(client, *coffee(49))
+        assert api.turn(client, 'ยืนยัน')[0].status == 'recorded'
+        draft, _ = api.turn(client, *coffee(57))
+    button = draft.data['line_message']['contents']['footer']['contents'][0]['action']['data']
+    with TestClient(api.app()) as client:
+        reset, event = api.turn(client, 'reset')
+        assert reset.status == 'cancelled'
+    with TestClient(api.app()) as client:
+        assert api.send(client, deepcopy(event)).status_code == 200
+        assert api.turn(client, button, postback=True)[0].status == 'stale'
+    assert api.expense_writes == 1
+    assert all(d['status'] == 'recorded' for d in api.snapshot()['history24']['current']['drafts'].values())
+
+
+@pytest.mark.parametrize('status,expected', [('prepared', 'cancelled'), ('executing', 'uncertain'), ('uncertain', 'uncertain')])
+def test_reset_only_cancels_actions_proven_not_to_have_started(status, expected):
+    from line_assistant.service import ProviderFailure
+
+    h = harness(('Metro',))
+    review = send(h, 'Metro 42', proposal([group('rail', 'Metro', 'Metro 42')], [record('rail', 42)]))
+    confirm = h.event(review.data['confirm_command'])
+
+    def pause(phase, key):
+        if phase == 'prepared':
+            raise ProviderFailure('Synthetic interruption before the provider')
+
+    h.service.phase_hook = pause
+    with pytest.raises(ProviderFailure):
+        h.service.handle(confirm)
+    key = h.state.claims[confirm['webhookEventId']].action_key
+    h.state.actions[key].status = status
+    h.service.response_realization_enabled = True
+    model_calls = len(h.port.requests)
+    assert h.send('เริ่มใหม่').status == expected
+    if status == 'prepared':
+        assert h.service.handle(deepcopy(confirm)).status == 'cancelled'
+        assert h.state.actions[key].status == 'completed' and not h.state.drafts
+    else:
+        assert h.state.actions[key].status == status and h.state.drafts
+    assert not h.sheets.entries and len(h.port.requests) == model_calls

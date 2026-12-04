@@ -8,8 +8,13 @@ require owner confirmation of the delivered review.
 An append supplies the draft reference and version of the displayed review and
 quotes the added payments. The server retains the existing rows, validates the
 new evidence and issues one review for the combined draft with fresh
-confirmation controls. The five-payment limit also applies after appending.
+confirmation controls. The entire list stays in one review when it fits the
+message and storage limits.
 To edit existing rows, supply `records` with the selected fields and evidence.
+
+Send `reset` or `เริ่มใหม่` to clear unsaved expense drafts and start over.
+If a write may already have reached a provider, the assistant keeps the
+recovery record and reports that the outcome still needs checking.
 
 ```mermaid
 flowchart LR
