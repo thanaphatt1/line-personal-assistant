@@ -1847,6 +1847,17 @@ class HistoryFirstAssistant(Assistant):
 
     @observed('reply_finalize')
     def _finalize_result(self,event,result):
+        if self.react_enabled:
+            data = result.data
+            command = data.get('confirm_command', '')
+            if (result.status == 'preview' and data.get('line_message', {}).get('type') == 'flex'
+                    and command.startswith(('ยืนยัน draft_', 'ยืนยันนัด cal_', 'ยืนยันชุดนัด calset_'))):
+                from .review_cards import render
+                return render(result)
+            if (result.status == 'recorded' and data.get('entries') and data.get('refs')
+                    or result.status == 'created' and data.get('domain') == 'calendar'
+                    or result.status in {'cancelled', 'stale'}):
+                return result
         if result.data.get('expense_reset') or result.data.get('react_reply'):return result
         if result.data.get('domain') in {'catalog_alias','record_source','activity_label'} or result.data.get('record_action_focus') or result.data.get('record_action_selection'):return result
         from .clarifications import compact

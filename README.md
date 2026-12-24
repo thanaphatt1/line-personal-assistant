@@ -19,26 +19,29 @@ You    ถ้าไม่รวมวันที่ 2 ล่ะ
 Bot    ถ้าไม่รวมวันที่ 2 ตุลาคม ยอด BTS เดือนตุลาคม 2026 คือ 50.30 บาทครับ
 ```
 
-You can add to a pending review before confirming it.
+Add to a pending review or correct it in Thai. LINE shows the revised
+amounts and total in a Flex card. Tap **บันทึก** on the latest card to save.
 
 ```text
 You    จดข้าว 55 บาทวันนี้
-Bot    รายการที่รอบันทึกครับ
-       16 ต.ค. 2026
-       ข้าว 55 บาท
-
 You    ชาอีก 25 บาทด้วย
-Bot    รายการที่รอบันทึกครับ
-       16 ต.ค. 2026
-       ข้าว 55 บาท
-       ชา 25 บาท
+You    ชาจริง ๆ 30 บาท
 
-       ถ้าถูกต้อง ตอบ “ยืนยัน” หรือกดปุ่มบันทึกได้เลยครับ
+Bot    รอยืนยัน
+       รายจ่าย 2 รายการ
+       16 ต.ค. 2026
+       ข้าว             55 บาท
+       ชา              30 บาท
+       ยอดรวม          85 บาท
+
+       [ บันทึก ]  [ ยกเลิกทั้งชุด ]
 ```
 
-These examples use synthetic records and a Bangkok date of 16 October 2026.
-The first preview is shortened. The [behavior guide](docs/behavior.md) covers
-appointments, corrections, cancellation and other supported workflows.
+For appointments, type a correction like `เลื่อนนัดแรกเป็นบ่ายสามถึงสี่โมง`
+and check the revised times before tapping confirm. An earlier card cannot
+save the edited draft. These examples use synthetic records, a Bangkok date
+of 16 October 2026 and a shortened text view of the final card.
+See the [behavior guide](docs/behavior.md) for other workflows.
 
 ## How the assistant works
 

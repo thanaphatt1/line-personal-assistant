@@ -38,7 +38,7 @@ Each model step can contain any number of reasoning items. The parser skips
 them and validates the entire response, including any trailing tool calls.
 Token limits and the one-call-per-step rule still apply.
 
-LINE replies use plain text. The renderer removes common Markdown formatting
+Conversational answers use plain text. The renderer removes common Markdown formatting
 from generated prose and templates before inserting verified display values.
 Expense reviews show the resolved date. A null date field alone cannot tell
 us whether the owner said “วันนี้” or left the date open.
@@ -76,6 +76,24 @@ server binds the version from the offered view and rechecks it against live
 state. An edited review needs a new confirmation. Configured table tools
 and specialist operations retain their own field and access requirements.
 
+## LINE confirmation cards
+
+The server builds expense and appointment previews from draft fields with
+`review_cards.py`. Expense totals use decimal arithmetic and count repeated
+payments separately. Calendar previews show Bangkok dates and times, including
+all-day and overnight appointments, plus verified conflicts. Large reviews
+can use the complete compact layout. The renderer never removes rows to fit.
+
+A correction such as `กาแฟจริง ๆ 55 บาท` uses the model to identify the
+record and changed fields. The next card carries new controls. The server
+checks the delivered version again before a save or cancellation. Cancelling
+a calendar set discards only pending appointments. Rendering a review or a
+successful receipt needs no extra model call. Clarifications can still use
+the configured reply composer.
+
+Run `python -m pytest tests/test_react_review_cards.py` for signed webhook
+tests with simulated delivery and provider effects.
+
 ## What is checked
 
 Direct text gets transport and format checks only. The model can give an
@@ -83,8 +101,7 @@ incorrect answer or describe an action inaccurately. A direct reply does
 not create a verified result reference. For a follow-up that needs structured
 scope, prefer `act` with `intent=respond`. It binds plain text to a specific
 executed result and preserves its follow-up metadata. Neither path verifies
-the meaning of the prose. Review and receipt rendering keep their existing
-configuration. Check the entire review before confirming, including dates, quantities and
+the meaning of the prose. Check the entire review before confirming, including dates, quantities and
 repeated rows. Misinterpretations can pass format validation. Catalog choices,
 provider limits, ownership, stale versions and confirmation still apply.
 

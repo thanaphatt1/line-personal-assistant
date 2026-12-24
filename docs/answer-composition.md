@@ -5,6 +5,10 @@ The default [ReAct planner](react-agent.md) uses `react_agent.py` and
 `intent=respond` with a result reference and plain text. The document
 templates and forced final selection below apply to the previous planner.
 
+[ReAct confirmation cards](react-agent.md#line-confirmation-cards) and their
+success receipts use server-rendered values. The operation document renderer
+described below still serves the previous planner and other workflows.
+
 ## Natural text experiment
 
 `PILOT_PLAIN_READ_ANSWERS_ENABLED=true` (default `false`, requires response

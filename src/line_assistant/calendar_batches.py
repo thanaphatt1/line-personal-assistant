@@ -334,6 +334,8 @@ class CalendarBatches:
             if len(b['members'])>1 and not re.search(r'ทั้งชุด|ทั้งหมด|ทุกนัด',self.h._current['text']):raise PlanningError('calendar_ambiguous_event_target')
             selected={ref for ref in b['members'] if self.child(ref)['status'] not in {'recorded','cancelled'}}
         elif selected!=self.selected(b,self.h._current['text']):raise PlanningError('calendar_ambiguous_event_target')
+        return self.cancel_members(b,selected)
+    def cancel_members(self,b,selected):
         if not selected or not selected<=set(b['members']):raise PlanningError('calendar_event_selection')
         for ref in selected:
             d=deepcopy(self.child(ref))
@@ -370,7 +372,16 @@ class CalendarBatches:
         command='ยืนยันชุดนัด '+b['batch_ref']+' '+b['review']['nonce'];data['confirm_command']=command
         message+='\nถ้าถูกต้อง พิมพ์ “ยืนยันชุดนัด” หรือกดปุ่มเพื่อสร้างทั้งชุดครับ'
         from .conversation_ui import render_actions
-        data['line_message']=render_actions(message,[{'type':'postback','label':'ยืนยันชุดนัด','data':f"c2|confirm|{b['batch_ref']}|{b['version']}|{b['review']['nonce']}",'displayText':'ยืนยันชุดนัด'}])
+        choices = [('confirm', 'ยืนยันชุดนัด')]
+        if self.h.react_enabled:
+            if pending == 1:
+                choices = [('confirm', 'ยืนยัน'), ('cancel', 'ยกเลิกร่างนัด')]
+            else:
+                choices.append(('cancel', 'ยกเลิกร่างทั้งชุด'))
+        data['line_message'] = render_actions(message, [
+            {'type': 'postback', 'label': label, 'displayText': label,
+             'data': f"c2|{operation}|{b['batch_ref']}|{b['version']}|{b['review']['nonce']}"}
+            for operation, label in choices])
         return Result('preview',message,data)
     def delivered(self,b,latest=False):
         r=b['review'];receipt=self.h.state.receipts.get(r['event']) if r else None
@@ -437,7 +448,7 @@ class CalendarBatches:
             and datetime.fromisoformat(d['updated_at'])>=datetime.fromisoformat(r['at'])]
         if newer:return Result('clarification','มีร่างนัดที่ใหม่กว่าหรือยังตรวจไม่ครบ ต้องการตรวจและยืนยันชุดใดครับ? ระบุชื่อหรือวันนัดได้',{'domain':'calendar'})
         return self.confirm(b['batch_ref'],r['nonce'],version=view['version'])
-    def confirm(self,ref,nonce,*,version=None,latest=False):
+    def confirm(self,ref,nonce,*,version=None,latest=False,cancel_payload=None):
         try:b=deepcopy(self.get(ref));r=b['review']
         except ValueError:return Result('stale','ชุดนัดเปลี่ยนหรือหมดอายุแล้ว')
         if (not self.f.enabled or b['status']!='review' or not r or not hmac.compare_digest(r['nonce'],nonce)
@@ -446,6 +457,14 @@ class CalendarBatches:
             return Result('stale','กรุณาตรวจสอบชุดนัดล่าสุดก่อนยืนยัน')
         blocked=self.h._blocked_action()
         if blocked:return self.h._uncertain(blocked)
+        if cancel_payload is not None:
+            message = self.h.state.receipts[r['event']].result.data.get('line_message', {})
+            buttons = message.get('contents', {}).get('footer', {}).get('contents', [])
+            if not any(button.get('action', {}).get('data') == cancel_payload for button in buttons):
+                return Result('stale', 'กรุณาใช้ปุ่มจากชุดนัดล่าสุด')
+            pending = {ref for ref in b['members'] if self.child(ref)['status'] == 'review'}
+            self.cancel_members(b, pending)
+            return Result('cancelled', 'ยกเลิกร่างนัดที่เหลือแล้วครับ ไม่มีการลบนัดที่สร้างไว้', {'domain':'calendar'})
         for child in b['members']:
             d=self.child(child)
             if d['status'] in {'cancelled','recorded'}:continue
@@ -585,10 +604,11 @@ class CalendarBatches:
             return self.confirm_latest_delivered()
         explicit=re.fullmatch(r'ยืนยันชุดนัด (calset_[a-f0-9]{20}) ([a-f0-9]{16})',text)
         if explicit:return self.confirm(*explicit.groups())
-        postback=re.fullmatch(r'c2\|confirm\|(calset_[a-f0-9]{20})\|([1-9]\d*)\|([a-f0-9]{16})',text)
+        postback=re.fullmatch(r'c2\|(confirm|cancel)\|(calset_[a-f0-9]{20})\|([1-9]\d*)\|([a-f0-9]{16})',text)
         if postback:
             if self.h._active_event_kind!='postback':return Result('stale','ปุ่มชุดนัดไม่ถูกต้อง')
-            ref,version,nonce=postback.groups();return self.confirm(ref,nonce,version=int(version))
+            operation,ref,version,nonce=postback.groups()
+            return self.confirm(ref,nonce,version=int(version),cancel_payload=text if operation=='cancel' else None)
         if text.startswith(('c2|','ยืนยันชุดนัด ')):return Result('stale','คำยืนยันชุดนัดไม่ตรงกับร่างล่าสุด')
         if re.fullmatch(r'ตรวจ(?:สอบ)?ผล(?:ชุด)?นัด(?:ล่าสุด)?|ดำเนินชุดนัดต่อ',text):
             pending=[k for k,a in self.h.state.actions.items() if a.metadata.get('calendar_batch') and a.status!='completed']

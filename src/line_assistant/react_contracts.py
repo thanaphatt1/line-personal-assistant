@@ -128,7 +128,9 @@ def draft_tools(definitions, pending):
             'values. Use end_date only when different. All-day events take no clocks.'))
     if pending:
         tool = definition('patch_pending_records', DraftEdit,
-            'Change only selected fields on pending records, including expenses. Omit unchanged records.')
+            'Apply natural-language corrections to the offered expense or appointment review. '
+            'Select the matching record by item, title or displayed ordinal. Change only requested fields. '
+            'For a moved time range update time_text and end_time_text. Omit unchanged records.')
         tool['parameters']['properties']['draft_ref']['enum'] = list(pending)
         result.append(tool)
     return result

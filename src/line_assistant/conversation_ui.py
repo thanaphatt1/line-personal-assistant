@@ -19,6 +19,10 @@ def text_chunks(text, units=2000):
     chunks = []
     while text:
         chunk = utf16_limit(text, units)
+        # Prefer whole rows so a Flex component boundary never splits a
+        # payment amount when the row fits in the next component.
+        if len(chunk) < len(text) and '\n' in chunk:
+            chunk = chunk[:chunk.rindex('\n') + 1]
         chunks.append(chunk)
         text = text[len(chunk):]
     return chunks
