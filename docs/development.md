@@ -51,6 +51,11 @@ Persisted protocol/state version strings and compatibility serializers must rema
 
 No deployment or paid-model workflow runs automatically from this repository. Review new automation before enabling it. License selection remains an owner decision.
 
+## ReAct evaluation
+
+CI checks the outcomes of scripted Thai conversations before the full suite.
+For paid inference use the separate [manual workflow](react-evaluation.md).
+
 ## Intent semantic evaluation
 
 [Intent evaluation v2](../benchmarks/intent-v2/README.md) adds independent

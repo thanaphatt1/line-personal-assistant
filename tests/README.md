@@ -24,6 +24,13 @@ On this page:
 - [What is tested: dated inventory](#what-is-tested)
 - [Offline, replay and fresh model evidence](#offline-replay-and-fresh-model-evidence)
 
+## ReAct outcomes and manual evaluation
+
+Start with [the evaluation guide and test audit](../docs/react-evaluation.md).
+[Outcome tests](test_react_outcomes.py) score signed Thai conversations, while
+[agent contracts](test_react_agent.py) check tool boundaries, history, retry
+limits and confirmation. The manual workflow is separate from pytest.
+
 ## Run from the repository root
 
 Use Python 3.11+ and a virtual environment. Dependency installation needs access

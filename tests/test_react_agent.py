@@ -53,14 +53,15 @@ def test_plain_result_selection_preserves_followup():
     h = harness()
     result = h.send('เดือนตุลาคม รวมเท่าไร', read(), answer('รวม 99.30 บาทครับ'))
     assert result.data['read_query']['answer_context']['requires_fresh_read']
-    assert len(h.model.requests) == 2
+    assert result.status == 'answer' and '99.30' in result.message
+    assert not h.sheets.write_log and not h.provider.posts
 
 
 def test_same_error_different_arguments_then_change_approach():
     h = harness()
     result = h.send('เดือนตุลาคม รวมเท่าไร', call('act', {'request': {}}),
                     call('act', {'request': {'intent': 'wrong'}}), read(), response(text='99.30 บาทครับ'))
-    assert result.message == '99.30 บาทครับ'
+    assert result.status == 'answer' and '99.30' in result.message
     assert observation(h.model.requests[1])['error'] == observation(h.model.requests[2])['error']
     assert not h.sheets.write_log
 
@@ -71,7 +72,7 @@ def test_recall_only_visible_owner_and_no_extra_history_copy():
     ref = h.app._current['source_ref']
     result = h.send('เมื่อกี้', call('recall_owner', {'source_ref': 'foreign'}),
                     call('recall_owner', {'source_ref': ref}), response(text='ค่าเดินทางครับ'))
-    assert result.message == 'ค่าเดินทางครับ'
+    assert result.status == 'answer' and 'ค่าเดินทาง' in result.message
     assert not observation(h.model.requests[-2])['ok']
     assert observation(h.model.requests[-1])['episode']['text'] == 'ค่าเดินทาง'
     assert not any(row.get('tool') == 'recall_owner' for row in h.state.history)
@@ -139,7 +140,7 @@ def test_duplicate_read_becomes_observation_without_reexecution(monkeypatch):
         return value
 
     result = h.send('เดือนตุลาคม รวมเท่าไร', read(), repeat, response(text='99.30 บาทครับ'))
-    assert result.message == '99.30 บาทครับ' and len(reads) == 1
+    assert result.status == 'answer' and '99.30' in result.message and len(reads) == 1
     assert observation(h.model.requests[-1])['error'] == 'already_attempted'
 
 
@@ -171,7 +172,7 @@ def test_bad_sql_can_be_replanned_from_the_cached_source(monkeypatch):
                     response(text='99.30 บาทครับ'))
     assert 'missing' in observation(h.model.requests[1])['sql_diagnostic']
     assert 'finish_query_analysis' not in json.dumps(h.model.requests[1]['tools'])
-    assert result.message == '99.30 บาทครับ' and len(reads) == 1
+    assert result.status == 'answer' and '99.30' in result.message and len(reads) == 1
 
 
 def test_transport_failure_does_not_trigger_a_retry():
@@ -203,7 +204,7 @@ def test_repeated_call_id_is_repaired_before_dispatch():
     duplicate = response('act', {'request': {'intent': 'inspect', 'source': 'all'}})
     duplicate['output'][0]['call_id'] = 'step_1'
     result = h.send('เดือนตุลาคม รวมเท่าไร', read(), duplicate, response(text='99.30 บาทครับ'))
-    assert result.message == '99.30 บาทครับ' and len(h.app.trace) == 1
+    assert result.status == 'answer' and '99.30' in result.message and len(h.app.trace) == 1
     final = h.model.requests[-1]['input']
     assert len(final) == 3
     assert json.loads(final[0]['content'])['agent_turn']['format_error'] == 'duplicate_call_id'

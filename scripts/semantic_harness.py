@@ -116,7 +116,7 @@ def received_usage(value):
     return result or None
 
 
-def run_case(case,fixtures,model):
+def run_case(case,fixtures,model,*,react_score=None):
     """Fresh state per scenario; native model callback receives only runtime body.
 
     The HTTP transport is wholly mocked, so only a caller-supplied callback can
@@ -134,17 +134,21 @@ def run_case(case,fixtures,model):
         audit['received_usage'][-1]=received_usage(value)
         return value
     try:
-        _run_case(case,fixtures,tracked,audit['turns'])
+        _run_case(case,fixtures,tracked,audit['turns'],react_score)
         return {**audit,'status':'completed'}
     except Exception as error:
         raise AttemptFailure(type(error).__name__,audit) from None
 
 
-def _run_case(case,fixtures,model,turns):
+def _run_case(case,fixtures,model,turns,react_score):
     seeded=deepcopy(fixtures)
     seeded['catalog']=[r for r in seeded['catalog'] if r['item'] not in case.get('catalog_omit',[])]
     api=SyntheticRuntime(seeded,model,provider_failure=case.get('provider_failure',False))
+    if react_score is not None:
+        api.extra_config['PILOT_REACT_ENABLED']='true'
     app=api.app();host=app.state.assistant;captured=[];original=host.handle;traces=[]
+    if react_score is not None and not host.react_enabled:
+        raise RuntimeError('ReAct profile inactive')
     host.action_trace_sink=traces.append
     def capture(e):
         value=original(e);captured.append(deepcopy(value));return value
@@ -172,6 +176,11 @@ def _run_case(case,fixtures,model,turns):
                 'delivered':len(api.google.line_replies)==deliveries+1 and api.google.line_replies[-1]==[rendered_message(last)],
                 'grounded_document':grounded_document(api,last,calls),'elapsed_ms':elapsed,
                 'realization_mode':last.data.get('response_realization',{}).get('mode',last.data.get('response_realization',{}).get('status','none'))}
-            score=score_turn(fixtures,turn['gold'],observation)
+            if react_score is None:
+                score=score_turn(fixtures,turn['gold'],observation)
+            else:
+                observation['complete_read']=any(r.get('ok') and r.get('complete') for r in query_reads.values())
+                observation['draft_count']=len(host.state.drafts)+len(host.state.calendar_drafts)
+                score=react_score(turn['gold'],observation,turns)
             turns.append({'turn':index+1,'scores':score,'observation':observation})
             traces.clear()

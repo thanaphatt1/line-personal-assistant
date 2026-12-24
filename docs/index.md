@@ -7,6 +7,7 @@ control activation; publishing source does not deploy a running service.
 
 | If you want to… | Read in this order |
 | --- | --- |
+| Evaluate ReAct | [Thai outcomes and manual model runs](react-evaluation.md) → [Test guide](../tests/README.md) |
 | Get oriented in a few minutes | [README](../README.md) → [Behavior examples](behavior.md) → [Architecture](architecture.md) |
 | Make your first code change | [Development setup](development.md#environment) → [Module map](architecture.md#module-map) → [Run tests](../tests/README.md#run-from-the-repository-root) → [Add a regression](../tests/README.md#add-a-regression) |
 | Configure data and deploy | [Configuration](configuration.md) → [Storage backends](storage-backends.md) / [Table metadata](tables.md) → [Initialization](storage-initialization.md) → [Deployment](deployment.md) |

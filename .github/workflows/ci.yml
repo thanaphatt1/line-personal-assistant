@@ -60,6 +60,8 @@ jobs:
       - name: Install pinned dependencies
         timeout-minutes: 5
         run: python -m pip install -r requirements-ci.txt
+      - name: Check ReAct outcomes on synthetic Thai conversations
+        run: python -m pytest tests/test_react_outcomes.py -p no:cacheprovider
       - name: Run offline regressions
         timeout-minutes: 10
         run: python -m pytest tests -p no:cacheprovider

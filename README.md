@@ -83,12 +83,14 @@ exercises ReAct with scripted model responses. The second runs the offline suite
 
 ```sh
 python -m pip install -r requirements-ci.txt
-python -m pytest tests/test_react_agent.py
+python -m pytest tests/test_react_outcomes.py
 python -m pytest tests -p no:cacheprovider
 ```
 
-See [testing](tests/README.md) and [semantic evaluation](benchmarks/intent-v2/README.md)
-for the difference between replaying fixtures and measuring live model behavior.
+CI checks eight Thai conversations with scripted replies. The
+[manual evaluation guide](docs/react-evaluation.md) explains how to run the
+same scenarios with a real model and interpret the results. Paid inference
+requires a separate manual run.
 
 ## Project guides
 
