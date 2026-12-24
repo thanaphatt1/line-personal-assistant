@@ -34,7 +34,7 @@ class Hosted(HostedConversation):
             v=self.queue.pop(0);self.value=v(json.loads(request.content)) if callable(v) else v
         return super().handle(request)
     def app(self,*,enabled=True,semantic_enabled=True,raw_history_enabled=False):
-        return create_history_cloud_run_app({**config(),'PILOT_HISTORY_STATE_ENABLED':'true','PILOT_HISTORY_ENABLED':'true' if enabled else 'false'},
+        return create_history_cloud_run_app({**config(),'PILOT_REACT_ENABLED':'false','PILOT_HISTORY_STATE_ENABLED':'true','PILOT_HISTORY_ENABLED':'true' if enabled else 'false'},
             transport=httpx.MockTransport(self.handle),secret_loader=fake_secrets,clock=lambda:self.now,semantic_enabled=semantic_enabled,raw_history_enabled=raw_history_enabled)
     def send_text(self,client,text,*values):
         self.queue=list(values);e=self.event(text=text);r=self.send(client,e);assert r.status_code==200,r.text

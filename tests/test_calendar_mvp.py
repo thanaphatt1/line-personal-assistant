@@ -65,7 +65,7 @@ class Harness:
         self.now=NOW;self.counter=0;self.state=state or HistoryState();self.provider=provider or FakeCalendar();self.model=FakeModel()
         self.sheets=ConversationSheets(SheetLayout({'date':'A','item':'B','amount':'C','note':'D'},()),[('กาแฟ','Food','')])
         self.app=HistoryFirstAssistant(Settings(owner_id='mock-owner'),self.sheets,port=self.model,state=self.state,clock=lambda:self.now,
-            history_first_enabled=True,item_enrollment_enabled=True,semantic_enabled=True,raw_history_enabled=True,
+            history_first_enabled=True,item_enrollment_enabled=True,semantic_enabled=True,react_enabled=False,raw_history_enabled=True,
             calendar_enabled=enabled,calendar_adapter=self.provider.adapter(self.state) if enabled else None,calendar_id=TARGET if enabled else None,calendar_label='ปฏิทินจำลอง')
     def event(self,text,*,postback=False):
         self.counter+=1;self.now+=timedelta(seconds=1)

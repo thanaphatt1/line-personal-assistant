@@ -134,6 +134,8 @@ def calculate(d):
         if not facts[field]:
             if missing_name:missing.append(missing_name)
             return None
+        if d['anchors'][field].get('agent_proposal'):
+            return (date if field in {'date_text','end_date_text'} else time).fromisoformat(facts[field])
         if d['anchors'][field].get('temporal'):
             from .temporal import validate_proof,projection
             proof=d['anchors'][field]['temporal'];validate_proof(proof)

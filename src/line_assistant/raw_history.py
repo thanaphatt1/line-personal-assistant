@@ -33,6 +33,9 @@ CALENDAR_INSTRUCTIONS=RAW_INSTRUCTIONS
 
 
 def request_instructions(definitions,*,calendar=False):
+    if any(t['name']=='recall_owner' for t in definitions):
+        from .react_agent import INSTRUCTIONS
+        return INSTRUCTIONS
     return planner_instructions(definitions)
 
 
@@ -266,7 +269,7 @@ def request(state,text,at,event,definitions,previous=None,*,production=False,sum
         exchanges=previous if isinstance(previous,list) else [previous]
         for call,result in exchanges:
             body['input'] += [deepcopy(call),{'type':'function_call_output','call_id':call['call_id'],'output':json.dumps(result,ensure_ascii=False,separators=(',',':'))}]
-        if result.get('historical_categories') and result.get('continue_model'):
+        if 'agent_turn' not in context and result.get('historical_categories') and result.get('continue_model'):
             # A fresh page has no proposals yet. Complete its read-only review
             # in the remaining step instead of returning an unclassified page.
             body['tool_choice']={'type':'function','name':'propose_historical_categories'}

@@ -5,7 +5,7 @@ and **Calendar events**. Tables can represent people, income, expenses, tasks
 or shopping records in Google Sheets/Firestore. Calendar retains its own
 interval, recurrence-read and event-version semantics.
 
-The current planner uses `act` with `intent=read` to declare sources and optional
+The default [ReAct planner](react-agent.md) uses `act` with `intent=read` to declare sources and optional
 SQL together; `intent=respond` selects an offered result and composes its answer.
 See the [current interface and compatibility map](read-queries.md#current-interface-and-compatibility).
 
@@ -30,16 +30,16 @@ flowchart TD
     Read --> Snapshot[Complete matched rows and current-request refs]
     Snapshot -->|SQL supplied| Execute[Python: isolated in-memory SQLite]
     Execute --> Result[Computed rows with source scope]
-    Result --> Compose[LLM respond intent: select result and compose linked answer]
-    Compose --> Reply[Grounded LINE reply]
+    Result --> Compose[LLM plain answer or respond with selected result]
+    Compose --> Reply[LINE reply]
     Result -->|Further analysis| Plan
     Snapshot -->|Exploration before SQL| Plan
 ```
 
 The diagram shows logical stages, not separate model calls: one read intent can
 include both source selection and SQL. `sql=null` permits exploration first.
-The linked response path requires response realization and an eligible result;
-other combinations and clarification can use `finish_query_analysis`.
+ReAct can answer directly, choose an eligible result or prepare a requested
+draft after a read. The previous planner uses `finish_query_analysis`.
 
 `relations_catalog` describes actual columns, types, units, row counts and scope.
 It is built from observed query results, not guessed from provider names. SQL
@@ -69,12 +69,11 @@ flowchart LR
 ```
 
 Generic table tools prepare insert/update/delete proposals. Expenses keep their
-specialized name/category/evidence workflow; Calendar keeps event/time tools.
-`patch_pending_records` updates owned pending fields across domains. Temporal
-plans calculate dates/times from original owner evidence and verified bases.
-Unchanged fields retain their proofs. Tool-declared argument errors return the
-actual schema to the planner; repeated diagnostics stop. Preparation and SQL
-cannot grant consent or prove that an external write succeeded.
+catalog workflow and Calendar keeps event/time tools. ReAct proposes typed
+values without per-field quotes. `patch_pending_records` updates selected
+pending fields across domains. The server supplies the current version.
+Argument errors return observations for another decision within the step
+budget. Only a separate owner confirmation can commit a reviewed change.
 
 Raw-history planning uses Luna `medium` with a shared reasoning/output allowance
 of 32,768 tokens; summaries and reply composition retain `none`. Reservation and
@@ -114,6 +113,7 @@ The [database and field guide](database-schema.md) distinguishes business schema
 | --- | --- |
 | Ingress/composition and HTTP scope | `main`, `history_cloud_run`, `pilot_config`, `pilot_http`, `calendar_transport` |
 | Dialogue, planning and offered tools | `history_first` (routing, loop, confirmations), `planning_context` (request/tool/view assembly), `planner_failures` (typed diagnostics and owner replies), `raw_history`, `planner_instructions`, `data_inventory` |
+| Default planning loop and drafts | `react_agent`, `react_contracts` |
 | Read intents, declared sources and SQL execution | `intent_actions`, `unified_query`, `relational`, `relational_sql` |
 | Table metadata, retrieval and reviewed changes | `tables`, `table_workflow`, `table_storage` |
 | Expense/Calendar reads and legacy read combinations | `read_queries`, `query_analysis`, `query_followups`, `calendar_inference` |

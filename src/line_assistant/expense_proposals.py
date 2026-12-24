@@ -316,7 +316,13 @@ def entry(h, value, old, index):
     fields = context['fields'] if context else {('date' if k == 'date_text' else k): v for k, v in patch.items()}
     sources = h._entry_sources(value, old)
     tax = h._taxonomy(); missing = []; invalid = []
-    literal = (value.item_text or value.item if patch is not None else fields['item']['text']) if fields.get('item') else old['item'] if old else None
+    proposed = bool(context and context.get('agent_proposal'))
+    if proposed:
+        literal = value.item
+    elif fields.get('item'):
+        literal = (value.item_text or value.item) if patch is not None else fields['item']['text']
+    else:
+        literal = old['item'] if old else None
     selected = plan(value.model_copy(update={'item_text': literal}), [fields['item']] if fields.get('item') else [], tax.catalog)
     item = selected.get('canonical') or literal
     if not item: missing.append('item')
@@ -344,7 +350,11 @@ def entry(h, value, old, index):
     ref = date_field['source_ref'] if date_field else h._current['source_ref']
     resolution=context.get('date_resolution') if context else None
     ambiguous=bool(context and context.get('date_ambiguous'))
-    if ambiguous:
+    agent_date = context['date'] if proposed else value.date_text if h.react_enabled and patch and date_field else None
+    if agent_date:
+        calculated=agent_date;parts={};issue=None
+        basis={'policy':'agent-proposed-date-v1','source_refs':[ref]}
+    elif ambiguous:
         calculated=None;parts={};issue='date_clarification_required'
         basis={'policy':'owner-date-clarification-v1','source_refs':[date_field['source_ref']],
             'original_date_text':date_field['text'],'anchor_date':datetime.fromisoformat(date_field['at']).astimezone(BANGKOK).date().isoformat()}
@@ -352,7 +362,7 @@ def entry(h, value, old, index):
         calculated=resolution['values']['date'];parts={};issue=None
         basis={'policy':'semantic-temporal-v1','temporal':deepcopy(resolution),'source_refs':[resolution['source_ref']]}
     else:calculated, parts, basis, issue = resolve(units, old, ref, h.clock())
-    if date_field and not resolution and not ambiguous and not value.date_ref and not any(cues(text, at)[0] or cues(text, at)[2] for text, at, _ in units): invalid.append('date_expression_unresolved')
+    if date_field and not agent_date and not resolution and not ambiguous and not value.date_ref and not any(cues(text, at)[0] or cues(text, at)[2] for text, at, _ in units): invalid.append('date_expression_unresolved')
     if value.date_ref:
         available = {v['date_ref']: v for v in semantic.date_targets(h)}
         target = available.get(value.date_ref)
@@ -367,7 +377,7 @@ def entry(h, value, old, index):
             basis = {'policy': 'previous-question-date-v01' if target.get('previous_question') else 'verified-date-reference-v01',
                 'date_ref': value.date_ref, 'referenced_date': calculated, 'source_refs': [],
                 **({'confirmed_event': target['confirmed_event']} if target.get('confirmed_event') else {})}
-    if calculated and date.fromisoformat(calculated) > h.clock().astimezone(BANGKOK).date(): issue = 'future_expense_date'
+    if not h.react_enabled and calculated and date.fromisoformat(calculated) > h.clock().astimezone(BANGKOK).date(): issue = 'future_expense_date'
     if issue and issue not in {'missing_day', 'missing_month_for_future_day','date_clarification_required'}: invalid.append(issue)
     if not calculated: missing.append('date.month' if issue == 'missing_month_for_future_day' else 'date')
     repeat=bool(context and context.get('reuse_previous_amount') or old and old.get('reuse_previous_amount') and amount is None and value.amount is None)
@@ -403,7 +413,7 @@ def entry(h, value, old, index):
     result = {'entry_ref': old['entry_ref'] if old else 'entry_' + digest([h._active_event_id, index])[:20],
         'item': item, 'amount': amount, 'date': calculated, 'date_parts': parts if not calculated else {},
         'note': note, 'date_basis': basis, 'date_issue': issue, 'kind': 'expense', 'mapping': mapping,
-        'source_protocol': 'quoted-expenses-v1',
+        'source_protocol': 'agent-proposed-v1' if h.react_enabled else 'quoted-expenses-v1',
         'fact_sources': fact_sources, 'fact_times': times, **metadata,
         'source_quote': next((r['text'][:200] for r in reversed(sources) if fields.get('item') and r['source_ref'] == fields['item']['source_ref']), old.get('source_quote', '') if old else ''),
         'source_refs': list(dict.fromkeys((old['source_refs'] if old else []) + [r['source_ref'] for r in sources] + basis.get('source_refs', [])))}

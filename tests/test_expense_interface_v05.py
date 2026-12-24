@@ -115,7 +115,7 @@ def test_read_after_cold_restore_preserves_confirmation_state():
     for row in h.state.raw_journal.rows.values():state.raw_journal.put(deepcopy(row))
     restore_history(state,history_snapshot(h.state),'synthetic-workflow-owner')
     h.state=state;h.service=HistoryFirstAssistant(Settings(owner_id='synthetic-workflow-owner'),h.sheets,port=h.port,state=state,clock=lambda:h.now,
-        history_first_enabled=True,item_enrollment_enabled=True,semantic_enabled=True,raw_history_enabled=True)
+        history_first_enabled=True,item_enrollment_enabled=True,semantic_enabled=True,react_enabled=False,raw_history_enabled=True)
     result=read(h);assert result.status=='answer' and draft(h)==before and not h.sheets.entries
 
 def test_explicit_review_is_fresh_and_edit_invalidates_its_old_save_action():

@@ -1,65 +1,69 @@
 # LINE Personal Assistant
 
-A Thai LINE assistant that answers questions about your records and prepares
-changes for your confirmation. It works with Google Sheets, Firestore and Google
-Calendar: expenses, appointments, people, income and other configured tables.
+A personal assistant for Thai conversations on LINE. Ask about spending, look up
+appointments, or prepare changes to Google Sheets, Google Calendar and configured
+tables. **You review and confirm each change before the assistant saves it.**
 
-## Example conversations
+[How ReAct works](docs/react-agent.md) · [Local setup](#run-locally) · [Configuration](docs/configuration.md) · [Deployment](docs/deployment.md)
 
-These are illustrative conversations with synthetic data, not captured model
-outputs. Available tables and optional features depend on configuration.
+## A conversation on LINE
 
-**Ask and follow up**
-
-```text
-You:       เดือนตุลาคม 2026 รายการไหนบ่อยสุด
-Assistant: รถไฟฟ้า 13 ครั้งครับ
-You:       รวมเป็นเงินเท่าไหร่
-Assistant: รถไฟฟ้าในเดือนตุลาคม 2026 รวม 130 บาทครับ
-```
-
-The follow-up uses the delivered question context and reads fresh records.
-
-**Review before saving** — assuming both names already exist in the catalog:
+The assistant uses the last 24 hours of conversation to understand follow-ups.
+It reads current records when you ask a new question about saved data.
 
 ```text
-You:       กาแฟ 35 บาท และรถเมล์ 20 บาท วันที่ 31 ต.ค. 2026
-Assistant: [Review: 31 Oct 2026, coffee 35 THB, bus 20 THB; save/cancel controls]
-You:       บันทึก
-Assistant: [Saved receipt for the two entries]
+You    เดือนตุลาคม 2026 จ่าย BTS รวมกี่บาท
+Bot    เดือนตุลาคม 2026 จ่าย BTS รวม 130.30 บาทครับ
+
+You    ถ้าไม่รวมวันที่ 2 ล่ะ
+Bot    ถ้าไม่รวมวันที่ 2 ตุลาคม ยอด BTS เดือนตุลาคม 2026 คือ 50.30 บาทครับ
 ```
 
-**Complete an appointment**
+You can add to a pending review before confirming it.
 
 ```text
-You:       เพิ่มนัดนิทรรศการทดสอบวันที่ 10 พ.ย. 2026
-Assistant: นิทรรศการทดสอบ เป็นนัดทั้งวัน หรือเริ่มกี่โมงครับ?
-You:       ทั้งวัน
-Assistant: [All-day review for 10 Nov 2026; confirmation controls]
+You    จดข้าว 55 บาทวันนี้
+Bot    รายการที่รอบันทึกครับ
+       16 ต.ค. 2026
+       ข้าว 55 บาท
+
+You    ชาอีก 25 บาทด้วย
+Bot    รายการที่รอบันทึกครับ
+       16 ต.ค. 2026
+       ข้าว 55 บาท
+       ชา 25 บาท
+
+       ถ้าถูกต้อง ตอบ “ยืนยัน” หรือกดปุ่มบันทึกได้เลยครับ
 ```
 
-The last example prepares a review; the event is created after confirmation.
-See [behavior and supported limits](docs/behavior.md) for more examples.
+These examples use synthetic records and a Bangkok date of 16 October 2026.
+The first preview is shortened. The [behavior guide](docs/behavior.md) covers
+appointments, corrections, cancellation and other supported workflows.
 
-## What makes it useful
+## How the assistant works
 
-- **Questions across records.** Filter, rank, group and join configured tables;
-  calculate daily spending or compare income with people records. New ordinary
-  schemas use metadata on supported adapters instead of a query handler per table.
-- **Changes with a review.** Prepare table inserts, updates and deletes, log
-  expenses, and create appointments. Optional workflows cover saved-record
-  corrections, catalog aliases and category review.
-- **Interrupted conversations.** Keep pending work across questions and restarts.
-  Delivered reviews, versions and durable receipts govern confirmation and replay.
+The history-enabled assistant uses [ReAct](docs/react-agent.md) by default.
+The model chooses a tool, inspects its result and decides whether to answer,
+retry with corrected inputs, ask a question or prepare a review.
 
-The model chooses sources, query meaning and proposed fields. Python reads the
-configured sources, computes results with read-only SQL and checks changes.
-Checking execution does not prove that the model understood every condition;
-[semantic evaluation](benchmarks/intent-v2/README.md) is separate from code tests.
+- **Memory.** The model can recall the original wording of an earlier message
+  within the rolling 24-hour window. Pending work and saved records have their
+  own storage rules.
+- **Reads.** The assistant can filter, group and join configured sources with
+  read-only SQL in temporary SQLite tables. LINE replies use plain text.
+- **Changes.** The server validates proposals, delivers a dated preview where
+  applicable and checks confirmation against the current review. Receipts help
+  prevent duplicate writes when a webhook is replayed.
 
-## Try the local mock
+The agent has up to eight model steps per turn. A single response can contain
+many reasoning items and at most one tool call. Time and token limits still
+apply. The model can misinterpret a request, so check amounts, dates and names
+in the review. Set `PILOT_REACT_ENABLED=false` to use the previous planner.
 
-Use Python 3.11+ and run from the repository root:
+## Run locally
+
+Use Python 3.11 or later from the repository root. The local FastAPI app uses
+deterministic mocks and requires no credentials. It makes no live model calls.
 
 ```sh
 python3 -m venv .venv
@@ -69,59 +73,35 @@ python -m pip install --no-deps -e .
 python -m uvicorn line_assistant.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open `http://127.0.0.1:8000/health` to check mock mode.
-This entry point uses deterministic mocks without real
-credentials or model calls. It demonstrates application plumbing; it does not
-exercise live LLM interpretation. The signed, history-enabled factory is a
-separate opt-in described in [deployment](docs/deployment.md).
+Open [the local health endpoint](http://127.0.0.1:8000/health) to check the server.
+The signed history-enabled service uses a separate [Cloud Run entry point](docs/deployment.md).
 
-To run offline tests, install the development dependencies first:
+## Test the agent
+
+Install the test dependencies in the same environment. The first test command
+exercises ReAct with scripted model responses. The second runs the offline suite.
 
 ```sh
 python -m pip install -r requirements-ci.txt
-PYTHONDONTWRITEBYTECODE=1 python -m pytest tests -p no:cacheprovider
+python -m pytest tests/test_react_agent.py
+python -m pytest tests -p no:cacheprovider
 ```
 
-The suite blocks external sockets. See the [test guide](tests/README.md) for
-focused checks, packaging and what each kind of evidence establishes.
+See [testing](tests/README.md) and [semantic evaluation](benchmarks/intent-v2/README.md)
+for the difference between replaying fixtures and measuring live model behavior.
 
-## Architecture at a glance
+## Project guides
 
-[![A query enters the assistant, which uses metadata and read-only SQL to analyze structured records from Google Sheets, Firestore and Calendar. Changes are reviewed and confirmed before a write.](docs/assets/assistant-overview.svg)](docs/system-flow.md)
-
-Reads normally follow `act` / `intent=read` → configured source snapshots →
-read-only SQLite analysis → `act` / `intent=respond` with linked result facts.
-Exploration, clarification and repairs can require more calls. SQLite is a
-temporary calculation engine; business records stay in their configured store.
-
-Writes follow proposal → delivered review → new owner confirmation → provider
-effect and receipt. A read or model answer cannot authorize a write. Durable
-actions and reconciliation handle replay and uncertain acknowledgements.
-
-Built with Python, FastAPI, the OpenAI Responses API, SQLite and Google APIs;
-hosted deployments use Cloud Run and Firestore state. The [architecture guide](docs/architecture.md)
-contains the full stack and module map; [runtime diagrams](docs/system-flow.md)
-show the boundaries in detail.
-
-## Where to go next
-
-| Your goal | Reading path |
+| Topic | Guides |
 | --- | --- |
-| Understand the project | [Behavior examples](docs/behavior.md) → [Architecture](docs/architecture.md) |
-| Change the code | [Development](docs/development.md) → [Module map](docs/architecture.md#module-map) → [Tests](tests/README.md) |
-| Configure or deploy | [Configuration](docs/configuration.md) → [Storage](docs/storage-backends.md) / [table setup](docs/tables.md) → [Deployment](docs/deployment.md) |
-| Understand reads | [Current read intents](docs/intents.md) → [SQL](docs/relational-queries.md) → [Source contracts](docs/read-queries.md) |
-| Debug a conversation | [Action traces](docs/action-traces.md) → [Performance](docs/performance.md) → [Answer composition](docs/answer-composition.md) |
+| Runtime | [Architecture](docs/architecture.md) · [Request flow](docs/system-flow.md) · [Action traces](docs/action-traces.md) |
+| Data | [Storage](docs/storage-backends.md) · [Table setup](docs/tables.md) · [Read queries](docs/read-queries.md) |
+| Operations | [Configuration](docs/configuration.md) · [Deployment](docs/deployment.md) · [Security](SECURITY.md) |
+| Development | [Contributor setup](docs/development.md) · [Documentation index](docs/index.md) |
 
-The [documentation index](docs/index.md) lists workflow and reference guides.
-[Security](SECURITY.md) covers private data handling and vulnerability reports.
-
-This README describes the source, not verified deployment status. The generic
-table registry starts empty; optional workflows require configuration. A source
-push runs offline CI and does not deploy the service. Scripted tests, fresh
-synthetic inference and live release checks establish different things; see
-[evidence boundaries](tests/README.md#offline-replay-and-fresh-model-evidence).
+Optional integrations require configuration. GitHub CI runs checks on pushes.
+Production deployment is a separate step.
 
 ## License
 
-A license has not been selected. No license file is currently provided.
+No license has been selected.

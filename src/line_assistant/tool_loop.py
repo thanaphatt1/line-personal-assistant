@@ -89,7 +89,7 @@ def parse(response, *, names=None):
            for k, limit in [('input_tokens', MAX_INPUT_TOKENS_BOUND), ('output_tokens', MAX_OUTPUT_TOKENS)]):
         raise OverflowError('usage_bound')
     output = response.get('output')
-    if (not isinstance(output, list) or not 1 <= len(output) <= 8
+    if (not isinstance(output, list) or not output
             or any(not isinstance(v, dict) or v.get('type') not in {'function_call', 'message', 'reasoning'} for v in output)
             or any(v.get('status') != 'completed' for v in output if v.get('type') in {'function_call', 'message'})):
         raise LoopBlocked('one_function_required')

@@ -21,7 +21,7 @@ from .conversation_evidence import command_text,category_choice,grounded_item
 from .domain_notes import section,CLEAR,LABEL as NOTE_LABEL
 from .draft_patch import MONTH_WORDS
 from .history_context import HistoryState,WINDOW,MAX_DRAFTS,digest,source_ref,build_request,draft_fingerprint
-from .history_dates import resolve as policy_date,cues as date_cues,POLICY as DATE_POLICY
+from .history_dates import resolve as policy_date,cues as date_cues
 from .reply_display import day_or
 from .history_persistence import LocalHistoryState
 from .history_integration import FirestoreHistoryState
@@ -155,7 +155,7 @@ def parse_response(value,*,max_input_tokens=MAX_INPUT_TOKENS_BOUND,allowed_tools
     usage=value.get('usage',{})
     if not isinstance(usage,dict) or any(type(usage.get(k)) is not int or not 0<=usage[k]<=bound for k,bound in [('input_tokens',max_input_tokens),('output_tokens',max_output_tokens)]):raise OverflowError('usage_bound')
     output=value.get('output')
-    if not isinstance(output,list) or len(output)>8:reject('output_bound')
+    if not isinstance(output,list):reject('output_bound')
     calls=[];messages=[]
     for item in output:
         if not isinstance(item,dict) or item.get('type') not in ('reasoning','message','function_call'):reject('unknown_output')
@@ -205,7 +205,7 @@ def month_aliases(text):
     return text
 
 class HistoryFirstAssistant(Assistant):
-    def __init__(self,settings,sheets,*,port,state=None,clock=None,history_first_enabled=False,max_body_bytes=6144,item_enrollment_enabled=False,semantic_enabled=False,raw_history_enabled=False,raw_context_tokens=None,calendar_enabled=False,calendar_adapter=None,calendar_id=None,calendar_label='LINE Assistant',response_realization_enabled=False,saved_expense_editor=None,saved_calendar_editor=None,saved_expense_enabled=False,saved_calendar_enabled=False,provisional_categories_enabled=False,provisional_mapping_enabled=False,mapping_single_writer_reviewed=False,historical_categories_enabled=False,previous_prices_enabled=False,calendar_connections_enabled=False,calendar_sharing_email=None,table_registry=None):
+    def __init__(self,settings,sheets,*,port,state=None,clock=None,history_first_enabled=False,max_body_bytes=6144,item_enrollment_enabled=False,semantic_enabled=False,raw_history_enabled=False,react_enabled=True,raw_context_tokens=None,calendar_enabled=False,calendar_adapter=None,calendar_id=None,calendar_label='LINE Assistant',response_realization_enabled=False,saved_expense_editor=None,saved_calendar_editor=None,saved_expense_enabled=False,saved_calendar_enabled=False,provisional_categories_enabled=False,provisional_mapping_enabled=False,mapping_single_writer_reviewed=False,historical_categories_enabled=False,previous_prices_enabled=False,calendar_connections_enabled=False,calendar_sharing_email=None,table_registry=None):
         if type(response_realization_enabled) is not bool:raise ValueError('Explicit response realization flag required')
         self.response_realization_enabled=response_realization_enabled
         if history_first_enabled is not True:raise ValueError('History-first prototype defaults off')
@@ -229,6 +229,7 @@ class HistoryFirstAssistant(Assistant):
         self.item_enrollment_enabled=item_enrollment_enabled
         self.semantic_enabled=semantic_enabled;self.supports_postback=semantic_enabled
         self.raw_history_enabled=raw_history_enabled
+        self.react_enabled=raw_history_enabled and react_enabled
         from . import raw_history as raw
         self.raw_context_tokens=raw_context_tokens or raw.MODEL_CONTEXT_TOKENS
         if raw_history_enabled:
@@ -1336,8 +1337,6 @@ class HistoryFirstAssistant(Assistant):
             if not e.get('date'):continue
             if basis.get('policy')=='previous-question-date-v01':text=f"ใช้วันที่ {day(e['date'])} ตามที่ถามก่อนหน้า"
             elif basis.get('confirmed_event'):text='ใช้วันที่เดียวกับรายจ่ายที่ยืนยันก่อนหน้า'
-            elif basis.get('policy')==DATE_POLICY and not basis.get('explicit_parts') and basis.get('defaulted_parts',{}).get('day'):
-                text=f"ไม่ได้ระบุวัน จึงใช้วันนี้ ({day(e['date'])})"
             else:continue
             if text not in notices:notices.append(text)
         return notices
@@ -1362,6 +1361,16 @@ class HistoryFirstAssistant(Assistant):
     def _tool(self,call):
         try:
             args=json.loads(call['arguments']);name=call['name']
+            if self.react_enabled:
+                if name=='prepare_expenses':
+                    from .react_contracts import payments
+                    return payments(self,args)
+                if name=='prepare_calendar_events' and self.calendar_flow.enabled:
+                    from .calendar_proposals import prepare_agent_batch
+                    return prepare_agent_batch(self.calendar_flow,args)
+                if name=='patch_pending_records':
+                    from .react_contracts import patch
+                    return patch(self,args)
             if self.raw_history_enabled and name=='act':
                 from .intent_actions import execute
                 return execute(self,args)
@@ -1838,7 +1847,7 @@ class HistoryFirstAssistant(Assistant):
 
     @observed('reply_finalize')
     def _finalize_result(self,event,result):
-        if result.data.get('expense_reset'):return result
+        if result.data.get('expense_reset') or result.data.get('react_reply'):return result
         if result.data.get('domain') in {'catalog_alias','record_source','activity_label'} or result.data.get('record_action_focus') or result.data.get('record_action_selection'):return result
         from .clarifications import compact
         result=compact(self,result)
@@ -1901,7 +1910,7 @@ class HistoryFirstAssistant(Assistant):
         if self.calendar_flow.enabled or self.state.calendar_drafts or self.calendar_flow.batches.is_control(text):
             calendar_control=self.calendar_flow.control(text)
             if calendar_control is not None:return self._finish(event,at,calendar_control)
-        if self.raw_history_enabled:
+        if self.raw_history_enabled and not self.react_enabled:
             from .validation_explanations import asks_why
             if asks_why(text):
                 _,shown=self._presented_result()
@@ -1957,15 +1966,21 @@ class HistoryFirstAssistant(Assistant):
         previous=None;last=None;summary_attempted=False;refresh_attempted=False;exchanges=[];seen_reads=set();response_repair=None
         from .tool_repair import RepairLoop
         repairs=RepairLoop(self);repair_allowed=None
+        from .react_agent import AgentTurn, MAX_STEPS
+        agent=AgentTurn() if self.raw_history_enabled and self.react_enabled else None
         self._query_reads={};self._query_source_results={};self._intent_responses={};self._query_analysis_active=False;self._name_matches={};self._data_inventory={};self._last_inventory=None
         for step in count():
+            if agent and agent.steps>=MAX_STEPS:
+                return self._finish(event,at,Result('clarification','ยังทำรายการไม่สำเร็จในรอบนี้ครับ',{'planning_stopped':'step_limit','react_reply':True}))
             if not self.raw_history_enabled and step>=2:break
             if self.raw_history_enabled:
                 from .pilot_http import remaining_model_seconds
                 remaining=remaining_model_seconds()
                 if remaining is not None and remaining<=0:
                     emit('planning_stopped',reason='finalization_reserve')
-                    if self._query_analysis_active:
+                    if agent:
+                        stopped=Result('clarification','รอบนี้ทำงานไม่ทันครับ',{'react_reply':True})
+                    elif self._query_analysis_active:
                         stopped=Result('clarification','รอบนี้ค้นข้อมูลตามเงื่อนไขไม่ทันครับ จึงยังสรุปผลไม่ได้',
                             {'domain':'query_analysis','query_analysis':True,'read_only':True,
                              'tool_result':{'query_analysis':True,'ok':False,'complete':False,'error_code':'planning_deadline','query_refs':list(self._query_reads)}})
@@ -1988,7 +2003,7 @@ class HistoryFirstAssistant(Assistant):
                     try:
                         request,self.visible,stats=build_raw_request(self,at,event,exchanges,
                             base_tools=tools,enrollment=enrollment,controls=controls,
-                            repair_allowed=repair_allowed,response_feedback=response_repair)
+                            repair_allowed=repair_allowed,response_feedback=response_repair,agent=agent)
                     except raw.ContextOverflow:
                         if summary_attempted or step!=0:return self._finish(event,at,Result('history_context_overflow','บริบท 24 ชั่วโมงยังเกินความจุโมเดลหลังสรุป จึงยังตอบรอบนี้ไม่ได้ครับ'))
                         summary_attempted=True
@@ -2012,6 +2027,9 @@ class HistoryFirstAssistant(Assistant):
                 else:
                     request,self.visible,stats=build_request(self.state,text,at,event,tools(enrollment=enrollment,semantic=self.semantic_enabled,controls=controls),
                                                             instructions,previous,max_body_bytes=self.max_body_bytes,semantic=self.semantic_enabled)
+                if agent:
+                    agent.steps+=1
+                    agent.error=None
                 context=json.loads(request['input'][0]['content'])
                 self._request_views={v['draft_ref']:self._view(self._draft(v['draft_ref'])) for v in context['available_drafts']}
                 self.context_stats.append(stats)
@@ -2034,6 +2052,10 @@ class HistoryFirstAssistant(Assistant):
                      **{k:deepcopy(saved['diagnostic'][k]) for k in ('validation_code','response_summary') if k in saved.get('diagnostic',{})},
                      call_ref=ref((saved.get('call') or {}).get('call_id')),
                      tool=code((saved.get('call') or {}).get('name')) if saved.get('call') else None)
+                if saved.get('failure') and agent:
+                    detail=saved.get('diagnostic',{'kind':'unavailable'})
+                    if agent.retry_format(detail):continue
+                    return self._finish(event,at,Result('model_unavailable',planner_failure_message(detail),{'model_failure':deepcopy(detail),'react_reply':True}))
                 if saved.get('failure'):
                     from .response_realization import finish_repair_text
                     finished=finish_repair_text(self,'')
@@ -2051,6 +2073,9 @@ class HistoryFirstAssistant(Assistant):
                             continue
                     return self._finish(event,at,Result('model_unavailable',planner_failure_message(detail),{'model_failure':deepcopy(detail)}))
                 call=saved['call']
+                if agent and call and any(old[0]['call_id']==call['call_id'] for old in exchanges):
+                    agent.error='duplicate_call_id'
+                    continue
                 if call:
                     from .action_trace import arguments as trace_arguments
                     emit('tool_proposed',step=step,tool=code(call['name']),call_ref=ref(call.get('call_id')),
@@ -2064,6 +2089,10 @@ class HistoryFirstAssistant(Assistant):
                                  'query_completion_recovery':{'status':'rejected','validation_code':response_repair['validation_code']}}))
                         from .query_completion import bind_owner
                         call=bind_owner(self,call)
+                if call is None and agent:
+                    answer=agent.answer(saved['text'])
+                    if answer:return self._finish(event,at,answer)
+                    continue
                 if call is None:
                     from .response_realization import finish_repair_text
                     finished=finish_repair_text(self,saved['text'])
@@ -2090,7 +2119,7 @@ class HistoryFirstAssistant(Assistant):
                     return self._finish(event,at,result)
                 # One proposed expense snapshot per owner turn; read tools may
                 # precede it. No endless repair or multi-agent framework.
-                if self.raw_history_enabled and call['name'] in {'act','query','query_sources','lookup_catalog','query_expenses','query_calendar','inspect_data_sources','resolve_activity_dates','resolve_temporal','query_relations','list_tables','describe_table','query_table','check_table_change','prepare_table_change'}:
+                if not agent and self.raw_history_enabled and call['name'] in {'act','query','query_sources','lookup_catalog','query_expenses','query_calendar','inspect_data_sources','resolve_activity_dates','resolve_temporal','query_relations','list_tables','describe_table','query_table','check_table_change','prepare_table_change'}:
                     signature=digest([call['name'],json.loads(call['arguments'])])
                     if signature in seen_reads:
                         emit('planning_stopped',reason='repeated_read',step=step,tool=code(call['name']),
@@ -2105,13 +2134,15 @@ class HistoryFirstAssistant(Assistant):
                     seen_reads.add(signature)
                 from .action_trace import arguments,snapshot,outcome
                 emit('tool_request',tool=code(call['name']),call_ref=ref(call.get('call_id')),arguments=arguments(call),state=snapshot(self))
-                if call['name']=='prepare_expenses' and any(exchange[0]['name']=='prepare_expenses' and exchange[1].get('ok') for exchange in exchanges):last={'ok':False,'error':'one_snapshot_per_turn'}
+                if agent:last=agent.dispatch(self,call)
+                elif call['name']=='prepare_expenses' and any(exchange[0]['name']=='prepare_expenses' and exchange[1].get('ok') for exchange in exchanges):last={'ok':False,'error':'one_snapshot_per_turn'}
                 elif repair_allowed is not None and not repairs.allows(call):
                     return self._finish(event,at,self._result(repairs.expense_failure))
                 else:last=self.tool(call)
                 emit('tool_result',tool=code(call['name']),call_ref=ref(call.get('call_id')),result=outcome(last),state=snapshot(self))
                 self.trace.append({'call':deepcopy(call),'result':deepcopy(last)})
-                self.state.append('tool',event,at,tool=call['name'],result=last)
+                if call['name'] not in {'recall_owner','select_tool'}:
+                    self.state.append('tool',event,at,tool=call['name'],result=last)
                 if response_repair:
                     result=Result(**last['prepared_reply_result']) if last.get('prepared_reply_result') else self._result(last)
                     result.data['query_completion_recovery']={'status':'completed' if last.get('ok') else 'rejected',
@@ -2120,6 +2151,11 @@ class HistoryFirstAssistant(Assistant):
                     return self._finish(event,at,result)
                 if last.get('prepared_reply_result'):
                     return self._finish(event,at,Result(**last['prepared_reply_result']))
+                if agent:
+                    observation=agent.observe(call,last)
+                    if observation is not None:
+                        previous=(call,observation)
+                        continue
                 if last.get('ok'):
                     if not (repairs.expense_failure and last.get('temporal_resolution')):
                         repair_allowed=None
@@ -2127,7 +2163,7 @@ class HistoryFirstAssistant(Assistant):
                 if last.get('read_batch'):
                     emit('planning_transition',reason='source_results',step=step)
                     self._query_analysis_active=True;previous=(call,last);continue
-                if self.raw_history_enabled:
+                if self.raw_history_enabled and not agent:
                     from .query_followups import repair
                     corrected=repair(self,last)
                     if corrected:
@@ -2148,7 +2184,7 @@ class HistoryFirstAssistant(Assistant):
                 if last.get('table_tool'):
                     if last.get('table_query') and last.get('continue_analysis'):
                         from .query_analysis import remember
-                        last=remember(self,last,at,step);self._query_analysis_active=True
+                        last=remember(self,last,at,step);self._query_analysis_active=agent is None
                         previous=(call,last);continue
                     if last.get('continue_model') and (last.get('ok') or last.get('schema_repair') or last.get('fact_repair') or last.get('planning_repair') or last.get('routing_repair')):
                         previous=(call,last);continue
@@ -2166,7 +2202,7 @@ class HistoryFirstAssistant(Assistant):
                 if self.raw_history_enabled and last.get('status')=='stored_query' and last.get('scope',{}).get('continue_analysis'):
                     emit('planning_transition',reason='source_result',step=step)
                     from .query_analysis import remember
-                    last=remember(self,last,at,step);self._query_analysis_active=True
+                    last=remember(self,last,at,step);self._query_analysis_active=agent is None
                     previous=(call,last);continue
                 if last.get('calendar_connection') or last.get('catalog_alias') or last.get('activity_label'):return self._finish(event,at,self._result(last))
                 if last.get('historical_categories'):

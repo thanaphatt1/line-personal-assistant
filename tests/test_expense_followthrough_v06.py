@@ -55,7 +55,7 @@ def test_cold_restore_keeps_delivered_review_and_pure_read_focus():
  for row in h.state.raw_journal.rows.values():state.raw_journal.put(deepcopy(row))
  restore_history(state,history_snapshot(h.state),'synthetic-workflow-owner')
  h.state=state;h.service=HistoryFirstAssistant(Settings(owner_id='synthetic-workflow-owner'),h.sheets,port=h.port,state=state,clock=lambda:h.now,
-  history_first_enabled=True,item_enrollment_enabled=True,semantic_enabled=True,raw_history_enabled=True)
+  history_first_enabled=True,item_enrollment_enabled=True,semantic_enabled=True,react_enabled=False,raw_history_enabled=True)
  assert h.run_turn('โอเค บันทึกเลย',0)[1].status=='recorded' and len(h.sheets.entries)==1
 
 @pytest.mark.parametrize('invalid',['missing_preview','undelivered_preview','preview_hash','expired_preview','read_hash','read_payload','unreviewed','owner','catalog'])

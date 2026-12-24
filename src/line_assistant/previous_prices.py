@@ -102,7 +102,7 @@ class PreviousPrices:
         if (not self.h.raw_history_enabled and intent_guard(self.h._current['text'])) or FOREIGN.search(self.h._current['text']):return False
         # Current proposals already account for numeric source evidence. An
         # absent amount is explicit, not a sentence for the old parser to split.
-        if entry.get('source_protocol')=='quoted-expenses-v1':return entry['amount'] is None
+        if entry.get('source_protocol') in {'quoted-expenses-v1','agent-proposed-v1'}:return entry['amount'] is None
         return not any(facts['money'] or facts['counts'] for text,facts in self.scoped_facts(entry))
 
     def explicit_amount(self,entry,amount):

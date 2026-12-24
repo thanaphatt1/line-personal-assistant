@@ -347,6 +347,17 @@ def valid_repair(value, view):
 LEADING_WORDS = ('เฉพาะ', 'เดือน', 'วันที่', 'ปี', 'รวม')
 
 
+def line_text(value):
+    """Format model prose before substituting any owner-provided data."""
+    # LINE shows Markdown literally. Only unwrap paired inline formatting.
+    value = re.sub(r'(?m)^#{1,6}[ \t]+', '', value)
+    value = re.sub(r'(?m)^([ \t]*)\*[ \t]+', r'\1• ', value)
+    value = re.sub(r'\*\*([^*\r\n]+)\*\*', r'\1', value)
+    value = re.sub(r'(?<!\w)__([^_\r\n]+)__(?!\w)', r'\1', value)
+    value = re.sub(r'`([^`\r\n]+)`', r'\1', value)
+    return value
+
+
 def joined(text, values):
     """Fill placeholders so prose and facts read as one sentence.
 
@@ -354,6 +365,10 @@ def joined(text, values):
     dropped (``เฉพาะ {{f}}`` with ``เฉพาะ อาหาร``), and digits are spaced from
     adjacent letters (``ทั้งหมด20 บาท``). Values themselves never change.
     """
+    text = line_text(text)
+    # A single row template may cover payments with and without notes.
+    text = re.sub(r'\(\{\{([a-z][a-z0-9_]*)\}\}\)',
+                  lambda m: '' if values[m[1]] == '' else m[0], text)
     text=re.sub(r'[ \t]*—[ \t]*',' ',text)
     def letter(ch):return bool(ch) and (ch.isalpha() or unicodedata.category(ch).startswith('M'))
     out = ''; last = 0
@@ -370,7 +385,7 @@ def joined(text, values):
         out = before + value; last = m.end()
     rest = text[last:]
     if out[-1:].isdigit() and letter(rest[:1]):rest = ' ' + rest
-    return out + rest
+    return out + rest.rstrip()
 
 
 def render(document, view,*,paragraphs=False,inherit_headings=False):

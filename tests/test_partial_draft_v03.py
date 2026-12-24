@@ -22,7 +22,7 @@ def harness(state=None):
     h=ev.Harness(Port(),'spending_followup')
     if state is not None:
         h.state=state;state.clock=lambda:h.now
-        h.service=HistoryFirstAssistant(Settings(owner_id='synthetic-workflow-owner'),h.sheets,port=h.port,state=state,clock=lambda:h.now,history_first_enabled=True,item_enrollment_enabled=True,semantic_enabled=True,raw_history_enabled=True)
+        h.service=HistoryFirstAssistant(Settings(owner_id='synthetic-workflow-owner'),h.sheets,port=h.port,state=state,clock=lambda:h.now,history_first_enabled=True,item_enrollment_enabled=True,semantic_enabled=True,react_enabled=False,raw_history_enabled=True)
     return h
 def prepare(h,text,entry,ref=None,version=None):
     def value(body):

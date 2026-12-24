@@ -175,6 +175,7 @@ def apply(flow,d,evidence,refs,uncertain=(),approximate=()):
             raise PlanningError('calendar_title_source',fields=['title'])
         d['facts'][field]=row['value'];d['fact_sources'][field]=[row['source_ref']]
         d['anchors'][field]={'source_ref':row['source_ref'],'at':row['at'],'bare':False,
+            **({'agent_proposal':True} if row.get('agent_proposal') else {}),
             **({'temporal':deepcopy(row['temporal'])} if row.get('temporal') else {})}
     inactive={'time_text','end_time_text','duration_text'} if d.get('all_day') else set()
     previous=set(d.get('semantic_uncertain_fields',()))-set(evidence)-set(clear)
@@ -216,6 +217,16 @@ def prepare(flow,name,args):
     old=deepcopy(flow.batches.bound(p.batch_ref,p.batch_version)) if p.batch_ref else None
     if old:revoke(flow,old,batch=True)
     elif p.batch_version is not None:raise PlanningError('calendar_unbound_version')
+    return prepare_batch(flow,p.events,old)
+
+
+def prepare_agent_batch(flow,args):
+    from .react_contracts import Appointments
+    return prepare_batch(flow,Appointments.model_validate(args).events,None,agent=True)
+
+
+def prepare_batch(flow,events,old,*,agent=False):
+    h=flow.h
     at=h._current['at']
     b=deepcopy(old) if old else {'batch_ref':'calset_'+digest([h.settings.owner_id,flow.calendar_id,h._active_event_id])[:20],
         'owner_id':h.settings.owner_id,'calendar_id':flow.calendar_id,'version':0,'members':[],
@@ -224,15 +235,18 @@ def prepare(flow,name,args):
     if b['status']=='committing' or h._blocked_action():raise PlanningError('calendar_action_pending')
     b.update(version=b['version']+1,updated_at=at,review=None,status='needs_information',model_interpreted=True)
     children={ref:deepcopy(flow.batches.child(ref)) for ref in b['members']};used=set()
-    for event in p.events:
-        if event.draft_ref:
+    for event in events:
+        if not agent and event.draft_ref:
             if event.draft_ref in used:raise PlanningError('calendar_event_selection')
             if event.draft_ref not in children:
                 if old:raise PlanningError('calendar_event_selection')
                 children[event.draft_ref]=deepcopy(flow.bound(event));b['members'].append(event.draft_ref)
             prior=children[event.draft_ref]
         else:prior=None
-        child,group=update(flow,event,prior)
+        if agent:
+            from .react_contracts import appointment
+            child,group=appointment(flow,event)
+        else:child,group=update(flow,event,prior)
         if not prior or not child.get('source_unit'):
             index=b['members'].index(child['draft_ref']) if prior else len(b['members'])
             if index>=8:raise PlanningError('calendar_event_capacity')

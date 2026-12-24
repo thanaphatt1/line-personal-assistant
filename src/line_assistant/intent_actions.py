@@ -36,6 +36,10 @@ class PlainRespond(Strict):
     answer: str = Field(min_length=1, max_length=4500)
 
 
+def _plain(host):
+    return getattr(host, 'react_enabled', False) or plain_read_answers.enabled(host)
+
+
 def _answer_context(host, query_ref):
     """Selected observations for follow-up interpretation, never reusable data."""
     output=host._query_reads[query_ref]
@@ -61,7 +65,7 @@ def _response(host, query_ref):
     if not output.get('ok') or not output.get('complete'):
         return None
     core = render(output)
-    plain = plain_read_answers.enabled(host)
+    plain = _plain(host)
     facts = plain_read_answers.for_result(host, core) if plain else answer_composition.for_result(host, core)
     if facts is None:
         return None
@@ -79,7 +83,7 @@ def _response(host, query_ref):
 
 def response_views(host):
     views = {}
-    if not getattr(host, 'response_realization_enabled', False):
+    if not getattr(host, 'response_realization_enabled', False) and not getattr(host, 'react_enabled', False):
         host._intent_responses = views
         return views
     # Build from current immutable query results only. No reads, reservations,
@@ -100,16 +104,24 @@ def response_views(host):
 def definitions(host):
     read = deepcopy(unified_query.definitions(host)[0]['parameters']['properties'])
     read.pop('continue_analysis')
+    if getattr(host, 'react_enabled', False):
+        read.pop('source_refs')
+        from .relational import Plan as SqlPlan
+        read['sql']['description'] = (SqlPlan.model_fields['sql'].description +
+            ' Tables are the declared aliases. Null explores source rows before a further call.')
     variants = [object_schema({'intent': {'type': 'string', 'enum': ['read']}, **read})]
     from .data_inventory import definitions as inventory
     inspect = deepcopy(inventory()[0]['parameters']['properties'])
+    if getattr(host, 'react_enabled', False):
+        inspect.pop('continue_analysis')
+        inspect.pop('source_refs')
     variants.append(object_schema({'intent': {'type': 'string', 'enum': ['inspect']}, **inspect}))
     responses = response_views(host)
     if responses:
         variants.append(object_schema({
             'intent': {'type': 'string', 'enum': ['respond']},
             'response_ref': {'type': 'string', 'enum': list(responses)},
-            **({'answer': plain_read_answers.schema()['properties']['answer']} if plain_read_answers.enabled(host)
+            **({'answer': plain_read_answers.schema()['properties']['answer']} if _plain(host)
                else {'document': answer_composition.schema()}),
         }))
     return [{'type': 'function', 'name': NAME, 'strict': True,
@@ -139,13 +151,15 @@ def execute(host, args):
     if intent not in {'read', 'inspect', 'respond'}:
         return _failure('invalid_intent')
     emit('intent_selected', intent=intent)
+    if getattr(host, 'react_enabled', False) and intent in {'read', 'inspect'}:
+        request['source_refs'] = [host._current['source_ref']]
     if intent == 'read':
         return unified_query.execute(host, request)
     if intent == 'inspect':
         from .data_inventory import execute as inspect
         return inspect(host, request)
     try:
-        plain = plain_read_answers.enabled(host)
+        plain = _plain(host)
         plan = PlainRespond.model_validate(request) if plain else Respond.model_validate(request)
         if not plain and plan.source_refs is not None:
             try:

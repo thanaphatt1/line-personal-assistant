@@ -24,7 +24,7 @@ def offline(monkeypatch):
     monkeypatch.setattr(socket.socket,'connect',deny);monkeypatch.setattr(socket.socket,'connect_ex',deny)
 
 class Harness(Base):
-    def __init__(self,**kwargs):super().__init__(semantic_enabled=True,item_enrollment_enabled=True,raw_history_enabled=True,**kwargs)
+    def __init__(self,**kwargs):super().__init__(semantic_enabled=True,item_enrollment_enabled=True,raw_history_enabled=True,react_enabled=False,**kwargs)
 
 def context(body):return json.loads(body['input'][0]['content'])
 
@@ -136,7 +136,7 @@ def test_replay_and_mixed_confirmation_cannot_authorize_from_history():
 def test_signed_final_factory_delivery_and_cold_restart_raw_history():
     api=Hosted()
     def app():
-        app=create_history_cloud_run_app({**config(),'PILOT_HISTORY_STATE_ENABLED':'true','PILOT_HISTORY_ENABLED':'true'},transport=httpx.MockTransport(api.handle),secret_loader=fake_secrets,clock=lambda:api.now)
+        app=create_history_cloud_run_app({**config(),'PILOT_REACT_ENABLED':'false','PILOT_HISTORY_STATE_ENABLED':'true','PILOT_HISTORY_ENABLED':'true'},transport=httpx.MockTransport(api.handle),secret_loader=fake_secrets,clock=lambda:api.now)
         assert app.state.assistant.raw_history_enabled
         return app
     with TestClient(app()) as client:
@@ -188,7 +188,7 @@ def test_repeated_rolling_summary_retains_original_sources_and_expires_by_time()
 def test_firestore_message_pagination_has_no_total_history_limit_and_rejects_tampering():
     from line_assistant.pilot_http import rpc_budget
     api=Hosted()
-    app=create_history_cloud_run_app({**config(),'PILOT_HISTORY_STATE_ENABLED':'true','PILOT_HISTORY_ENABLED':'true'},transport=httpx.MockTransport(api.handle),secret_loader=fake_secrets,clock=lambda:api.now,raw_history_enabled=True)
+    app=create_history_cloud_run_app({**config(),'PILOT_REACT_ENABLED':'false','PILOT_HISTORY_STATE_ENABLED':'true','PILOT_HISTORY_ENABLED':'true'},transport=httpx.MockTransport(api.handle),secret_loader=fake_secrets,clock=lambda:api.now,raw_history_enabled=True)
     state=app.state.assistant.state;journal=state.raw_journal
     with rpc_budget(96),state.session():
         for i in range(73):journal.put({'role':'user','event':'page-'+str(i),'at':(NOW-timedelta(seconds=73-i)).isoformat(),'text':'ข้อความ '+str(i),'source_ref':source_ref('page-'+str(i))})
@@ -207,7 +207,7 @@ def test_undelivered_bot_text_is_excluded_from_next_real_factory_context():
         if request.url.host=='api.line.me' and first:
             first=False;return httpx.Response(500,json={'error':'synthetic rejection'})
         return api.handle(request)
-    def app():return create_history_cloud_run_app({**config(),'PILOT_HISTORY_STATE_ENABLED':'true','PILOT_HISTORY_ENABLED':'true'},transport=httpx.MockTransport(transport),secret_loader=fake_secrets,clock=lambda:api.now,raw_history_enabled=True)
+    def app():return create_history_cloud_run_app({**config(),'PILOT_REACT_ENABLED':'false','PILOT_HISTORY_STATE_ENABLED':'true','PILOT_HISTORY_ENABLED':'true'},transport=httpx.MockTransport(transport),secret_loader=fake_secrets,clock=lambda:api.now,raw_history_enabled=True)
     with TestClient(app()) as client:api.send_text(client,'ถามครั้งแรก',response(text='ข้อความที่ส่งไม่สำเร็จ'))
     with TestClient(app()) as client:
         def reply(body):

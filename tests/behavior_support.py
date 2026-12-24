@@ -37,7 +37,7 @@ class Harness:
         self.now=ANCHOR; self.counter=0; self.case=case; self.port=port
         self.state=HistoryState()
         self.sheets=ConversationSheets(SheetLayout({'date':'A','item':'B','amount':'C','note':'D'},()),CATALOG)
-        self.service=HistoryFirstAssistant(Settings(owner_id='synthetic-workflow-owner'),self.sheets,port=port,state=self.state,clock=lambda:self.now,history_first_enabled=True,item_enrollment_enabled=True,semantic_enabled=True,raw_history_enabled=True,raw_context_tokens=context_tokens)
+        self.service=HistoryFirstAssistant(Settings(owner_id='synthetic-workflow-owner'),self.sheets,port=port,state=self.state,clock=lambda:self.now,history_first_enabled=True,item_enrollment_enabled=True,semantic_enabled=True,react_enabled=False,raw_history_enabled=True,raw_context_tokens=context_tokens)
     def event(self,text):
         self.counter+=1; self.now+=timedelta(seconds=1)
         return {'webhookEventId':'synthetic-'+self.case+'-'+str(self.counter),'timestamp':int(self.now.timestamp()*1000),'source':{'type':'user','userId':'synthetic-workflow-owner'},'type':'message','message':{'id':str(self.counter),'type':'text','text':text}}
@@ -59,7 +59,7 @@ def cold_replay(h,event,result):
     for row in h.state.raw_journal.rows.values():state.raw_journal.put(deepcopy(row))
     restore_history(state,history_snapshot(h.state),'synthetic-workflow-owner')
     assistant=HistoryFirstAssistant(Settings(owner_id='synthetic-workflow-owner'),h.sheets,port=h.port,state=state,clock=lambda:h.now,
-        history_first_enabled=True,item_enrollment_enabled=True,semantic_enabled=True,raw_history_enabled=True)
+        history_first_enabled=True,item_enrollment_enabled=True,semantic_enabled=True,react_enabled=False,raw_history_enabled=True)
     h.port.limit=0;again=assistant.handle(deepcopy(event))
     return {'identical_result':again==result,'model_calls':len(h.port.records)-original_calls,
             'fake_rows_added':len(h.sheets.entries)-writes,'fake_catalog_batches_added':h.sheets.atomic_batches-batches,

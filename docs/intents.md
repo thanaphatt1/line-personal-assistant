@@ -1,4 +1,9 @@
 # Read intents and checked responses
+The default [ReAct planner](react-agent.md) uses `react_agent.py` and
+`react_contracts.py`. The server supplies current owner references for
+`act` reads and inspection. The model can answer directly or use
+`intent=respond` with a result reference and plain text. The document
+templates and forced final selection below apply to the previous planner.
 
 The read workflow uses one `act` entry point with a tagged `request`:
 

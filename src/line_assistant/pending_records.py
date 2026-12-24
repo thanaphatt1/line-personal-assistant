@@ -80,7 +80,7 @@ def views(h):
         records=[]
         for ordinal,e in enumerate(d['entries'],1):
             fields=[field('item','ชื่อรายการ'),field('amount','จำนวนเงิน','decimal'),
-                    field('date_text','ข้อความวันที่',description='Literal date wording, or a verified ISO date with temporal_ref for semantic interpretation.'),field('note','หมายเหตุ')]
+                    field('date_text','ข้อความวันที่',description='Bangkok YYYY-MM-DD' if h.react_enabled else 'Literal date wording, or a verified ISO date with temporal_ref for semantic interpretation.'),field('note','หมายเหตุ')]
             offer=e.get('previous_price',{})
             if h.previous_prices.enabled and offer.get('state')=='offered':
                 fields.append(field('previous_price_ref','ใช้ยอดที่เสนอ','enum',choices=[offer['ref']],interpretation='choice'))
@@ -242,6 +242,14 @@ def validate(h,p,view):
             if not any(change.source_text in r['text'] for r in rows):raise PatchError('patch_owner_evidence',change.field)
             try:validate_value(f,change.value)
             except (ValueError,TableError):raise PatchError('patch_invalid_value',change.field) from None
+            if h.react_enabled and view['domain']!='table':
+                if view['domain']=='expense' and change.field=='date_text':
+                    from .react_contracts import valid_day
+                    try:
+                        if change.value is None:raise ValueError()
+                        valid_day(change.value)
+                    except ValueError:raise PatchError('patch_invalid_value',change.field) from None
+                continue
             if change.temporal_ref:
                 from .temporal import get,projection
                 part='date' if f['type']=='date' else projection(change.field)

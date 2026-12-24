@@ -158,6 +158,10 @@ def capacity_or(code):
 
 def error(output, code, outcome='unavailable'):
     logging.getLogger('line_assistant.query').info('query_failure domain=%s reason=%s', output['domain'], code)
+    if code == 'date_required':
+        # An unresolved previous period can be retried with an explicit range.
+        output = {**output, 'recovery': recovery(kind='assistant_arguments',
+                  fields=['date_mode', 'start_date', 'end_date'], tools=['act'])}
     return {**output,'ok':False,'complete':False,'outcome':outcome,'error_code':code}
 
 

@@ -24,6 +24,7 @@ internal or compatibility handlers. See the [interface map](read-queries.md#curr
 | [Project overview](../README.md) | Capabilities, illustration, stack and local setup |
 | [Runtime flow](system-flow.md) | Diagrams separating interpretation, SQL, provider reads and confirmed writes |
 | [Architecture](architecture.md) | Table/Calendar abstractions, modules and state boundaries |
+| [ReAct planner](react-agent.md) | Default history loop, tools, owner review and fallback configuration |
 | [Read intents](intents.md) | Current `act` entry point: read, inspect and respond |
 | [Answer composition](answer-composition.md) | Linked result facts, layout and validation boundaries |
 | [SQL analysis](relational-queries.md) | Primary composable query layer over complete observed snapshots |

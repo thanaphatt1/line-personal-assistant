@@ -38,9 +38,9 @@ def test_routine_review_does_not_read_or_display_unrequested_same_day_history(mo
     assert other.status=='preview' and '100 บาท' in other.message and '228 บาท' not in other.message and len(h.sheets.entries)==1
 
 
-def test_review_states_when_the_date_was_defaulted_to_today():
+def test_review_shows_default_date_without_claiming_owner_omitted_it():
     r=add(Harness(),'ค่ากระดาษ 228 บาท')
-    assert 'ไม่ได้ระบุวัน จึงใช้วันนี้ (13 ต.ค. 2026)' in r.message
+    assert r.message.count('13 ต.ค. 2026') == 1 and 'ไม่ได้ระบุวัน' not in r.message
     explicit=add(Harness(),'ค่ากระดาษ 228 บาท เมื่อวาน',date_text='เมื่อวาน')
     assert explicit.status=='preview' and 'จึงใช้วันนี้' not in explicit.message
 

@@ -20,6 +20,7 @@ def build_raw_request(
     controls,
     repair_allowed=None,
     response_feedback=None,
+    agent=None,
 ):
     from . import raw_history as raw
     from .draft_workflow import definitions
@@ -100,6 +101,9 @@ def build_raw_request(
     from .response_realization import repair_exit_definition
 
     definitions_for_request += repair_exit_definition(host)
+    if agent:
+        from .react_contracts import draft_tools
+        definitions_for_request = agent.tools(draft_tools(definitions_for_request, host._pending_record_views))
     if repair_allowed is not None:
         definitions_for_request = [
             t for t in definitions_for_request if t["name"] in repair_allowed
@@ -146,6 +150,7 @@ def build_raw_request(
             **temporal_context(host),
             **relation_context(host),
             **({"repair_feedback": response_feedback} if response_feedback else {}),
+            **({"agent_turn": agent.context()} if agent else {}),
             "query_analysis_active": host._query_analysis_active,
             "pending_records": pending,
             "expense_append_target": {"draft_ref": append_target["draft_ref"], "draft_version": append_target["version"]}

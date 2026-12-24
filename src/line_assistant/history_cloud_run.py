@@ -21,7 +21,7 @@ from .runtime_config import ConfigError
 from . import raw_history as raw
 
 
-HISTORY_KEYS=frozenset({'PILOT_HISTORY_ENABLED','PILOT_NAME_MATCHING_ENABLED','PILOT_ACTIVITY_MEMORY_ENABLED','PILOT_HISTORY_STATE_ENABLED','PILOT_CALENDAR_ENABLED','PILOT_CALENDAR_ID','PILOT_CALENDAR_READ_ALL_ENABLED','PILOT_CALENDAR_READ_IDS','PILOT_CALENDAR_CONNECTIONS_ENABLED','PILOT_RESPONSE_REALIZATION_ENABLED','PILOT_PLAIN_READ_ANSWERS_ENABLED','PILOT_MODEL_USAGE_GATES_ENABLED','PILOT_SAVED_EXPENSE_EDITS_ENABLED','PILOT_SAVED_CALENDAR_RESCHEDULE_ENABLED','PILOT_SAVED_EXPENSE_EDIT_CONCURRENCY','PILOT_PROVISIONAL_CATEGORIES_ENABLED','PILOT_PROVISIONAL_MAPPING_ENABLED','PILOT_HISTORICAL_CATEGORIES_ENABLED','PILOT_PREVIOUS_EXPENSE_PRICES_ENABLED','PILOT_TABLE_REGISTRY_JSON','PILOT_SAVED_EXPENSE_DELETE_ENABLED','PILOT_CATALOG_ALIASES_ENABLED','PILOT_RECORD_ACTIONS_ENABLED','PILOT_STATE_RECORDS_ENABLED'})
+HISTORY_KEYS=frozenset({'PILOT_HISTORY_ENABLED','PILOT_NAME_MATCHING_ENABLED','PILOT_ACTIVITY_MEMORY_ENABLED','PILOT_HISTORY_STATE_ENABLED','PILOT_CALENDAR_ENABLED','PILOT_CALENDAR_ID','PILOT_CALENDAR_READ_ALL_ENABLED','PILOT_CALENDAR_READ_IDS','PILOT_CALENDAR_CONNECTIONS_ENABLED','PILOT_RESPONSE_REALIZATION_ENABLED','PILOT_REACT_ENABLED','PILOT_PLAIN_READ_ANSWERS_ENABLED','PILOT_MODEL_USAGE_GATES_ENABLED','PILOT_SAVED_EXPENSE_EDITS_ENABLED','PILOT_SAVED_CALENDAR_RESCHEDULE_ENABLED','PILOT_SAVED_EXPENSE_EDIT_CONCURRENCY','PILOT_PROVISIONAL_CATEGORIES_ENABLED','PILOT_PROVISIONAL_MAPPING_ENABLED','PILOT_HISTORICAL_CATEGORIES_ENABLED','PILOT_PREVIOUS_EXPENSE_PRICES_ENABLED','PILOT_TABLE_REGISTRY_JSON','PILOT_SAVED_EXPENSE_DELETE_ENABLED','PILOT_CATALOG_ALIASES_ENABLED','PILOT_RECORD_ACTIONS_ENABLED','PILOT_STATE_RECORDS_ENABLED'})
 
 @dataclass(frozen=True,repr=False)
 class HistoryConfig:
@@ -50,6 +50,7 @@ class HistoryConfig:
     name_matching_enabled: bool=False
     activity_memory_enabled: bool=False
     plain_read_answers_enabled: bool=False
+    react_enabled: bool=False
     def __getattr__(self,key):return getattr(self.legacy,key)
     @classmethod
     def from_mapping(cls,values):
@@ -81,6 +82,9 @@ class HistoryConfig:
         plain=values.get('PILOT_PLAIN_READ_ANSWERS_ENABLED','false')
         if plain not in {'true','false'} or plain=='true' and voice!='true':
             raise ConfigError('Plain read answers require response realization')
+        react=values.get('PILOT_REACT_ENABLED',h)
+        if react not in {'true','false'} or react=='true' and h!='true':
+            raise ConfigError('ReAct requires history')
         usage=values.get('PILOT_MODEL_USAGE_GATES_ENABLED','true')
         if usage not in {'true','false'} or usage=='false' and s!='true':
             raise ConfigError('Observational usage requires explicit single-owner history state')
@@ -124,7 +128,7 @@ class HistoryConfig:
         activities=values.get('PILOT_ACTIVITY_MEMORY_ENABLED','false')
         if activities not in {'true','false'} or activities=='true' and (calendar!='true' or voice!='true'):
             raise ConfigError('Activity memory requires Calendar reads and semantic classification')
-        return cls(core,h=='true',s=='true',calendar=='true',target or None,voice=='true',usage=='true',expense=='true',reschedule=='true',concurrency,labels=='true',mappings=='true',historical=='true',prices=='true',read_all=='true',read_ids,connections=='true',table_json,*(v=='true' for v in extras),records=='true',names=='true',activities=='true',plain=='true')
+        return cls(core,h=='true',s=='true',calendar=='true',target or None,voice=='true',usage=='true',expense=='true',reschedule=='true',concurrency,labels=='true',mappings=='true',historical=='true',prices=='true',read_all=='true',read_ids,connections=='true',table_json,*(v=='true' for v in extras),records=='true',names=='true',activities=='true',plain=='true',react=='true')
 
 class HistoryHttp(PilotHttp):
     def request(self,service,method,path,*,body=None,params=None,headers=None):
@@ -269,6 +273,7 @@ class HistoryHttp(PilotHttp):
 
 def create_history_cloud_run_app(values=None,*,transport=None,secret_loader=None,clock=None,semantic_enabled=True,raw_history_enabled=True):
     values=values or {};config=HistoryConfig.from_mapping(values)
+    if values.get('PILOT_REACT_ENABLED')=='true' and not raw_history_enabled:raise ConfigError('ReAct requires original-message history')
     if config.state_records_enabled and not raw_history_enabled:raise ConfigError('State records require original-message history')
     if config.table_registry_json and not raw_history_enabled:raise ConfigError('Tables require original-message history')
     if config.expense_backend=='firestore' and not raw_history_enabled:raise ConfigError('Firestore expenses require original-message history')
@@ -324,7 +329,7 @@ def create_history_cloud_run_app(values=None,*,transport=None,secret_loader=None
     from .table_storage import parse_registry,build_registry
     table_registry=build_registry(parse_registry(config.table_registry_json),clients={name:PilotPort(http,name) for name in ('sheets','firestore')},owner_id=config.owner_id,project_id=config.project_id,state=state)
     http.table_stores=tuple(table_registry.stores.values())
-    assistant=ProductionHistoryAssistant(settings,sheets,port=PilotPort(http,'model'),state=state,clock=clock,history_first_enabled=True,item_enrollment_enabled=True,semantic_enabled=semantic_enabled,raw_history_enabled=raw_history_enabled,calendar_enabled=config.calendar_enabled,calendar_adapter=calendar,calendar_id=config.calendar_id,saved_expense_editor=expense_editor,saved_calendar_editor=calendar_editor,saved_expense_enabled=config.saved_expense_enabled,saved_calendar_enabled=config.saved_calendar_enabled,provisional_categories_enabled=config.provisional_categories_enabled,provisional_mapping_enabled=config.provisional_mapping_enabled,mapping_single_writer_reviewed=config.saved_expense_concurrency=='reviewed_single_writer',historical_categories_enabled=config.historical_categories_enabled,previous_prices_enabled=config.previous_prices_enabled,calendar_connections_enabled=config.calendar_connections_enabled,calendar_sharing_email=config.service_account)
+    assistant=ProductionHistoryAssistant(settings,sheets,port=PilotPort(http,'model'),state=state,clock=clock,history_first_enabled=True,item_enrollment_enabled=True,semantic_enabled=semantic_enabled,raw_history_enabled=raw_history_enabled,react_enabled=config.react_enabled,calendar_enabled=config.calendar_enabled,calendar_adapter=calendar,calendar_id=config.calendar_id,saved_expense_editor=expense_editor,saved_calendar_editor=calendar_editor,saved_expense_enabled=config.saved_expense_enabled,saved_calendar_enabled=config.saved_calendar_enabled,provisional_categories_enabled=config.provisional_categories_enabled,provisional_mapping_enabled=config.provisional_mapping_enabled,mapping_single_writer_reviewed=config.saved_expense_concurrency=='reviewed_single_writer',historical_categories_enabled=config.historical_categories_enabled,previous_prices_enabled=config.previous_prices_enabled,calendar_connections_enabled=config.calendar_connections_enabled,calendar_sharing_email=config.service_account)
     assistant.production=True;assistant.expense_label='ในฐานข้อมูลรายจ่าย' if config.expense_backend=='firestore' else 'ในชีตจริง';assistant.guard=guard
     assistant.saved_edits.delete_enabled=config.saved_expense_delete_enabled
     assistant.catalog_aliases.enabled=config.catalog_aliases_enabled

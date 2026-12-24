@@ -35,7 +35,7 @@ class Port:
   return {'model':MODEL_ID,'status':'completed','usage':{'input_tokens':900,'output_tokens':100},'output':[{'type':'function_call','status':'completed','name':'prepare_expenses','call_id':'synthetic-call','arguments':json.dumps(args,ensure_ascii=False)}]}
 now=[datetime(2026,10,16,1,tzinfo=timezone.utc)];p=Port()
 sheet=ConversationSheets(SheetLayout({'date':'A','item':'B','amount':'C','note':'D'},()),[('รถตู้','Transportation','')])
-a=HistoryFirstAssistant(Settings(owner_id='mock-owner'),sheet,port=p,state=HistoryState(),clock=lambda:now[0],history_first_enabled=True,semantic_enabled=True,item_enrollment_enabled=True,raw_history_enabled=True)
+a=HistoryFirstAssistant(Settings(owner_id='mock-owner'),sheet,port=p,state=HistoryState(),clock=lambda:now[0],history_first_enabled=True,semantic_enabled=True,item_enrollment_enabled=True,react_enabled=False,raw_history_enabled=True)
 def event(i,text):
  now[0]+=timedelta(seconds=1)
  return {'webhookEventId':'packaged-'+str(i),'timestamp':int(now[0].timestamp()*1000),'source':{'type':'user','userId':'mock-owner'},'type':'message','message':{'id':str(i),'text':text,'type':'text'}}
@@ -44,7 +44,7 @@ e=event(2,preview.data['confirm_command']);saved=a.handle(e)
 assert saved.status=='recorded' and len(sheet.entries)==2 and a.handle(e)==saved and len(sheet.entries)==2 and p.calls==1
 for item,text,values in [('MRT','เพิ่ม mrt 56 บาท เมื่อวาน',(56,)),('Café','Cafe\\u0301 30 บาท และ CAFÉ 32 บาท เมื่อวาน',(30,32)),('Straße','STRASSE 30 บาท และ straße 32 บาท เมื่อวาน',(30,32)),('grab bike','grabbike 37 บาท เมื่อวาน',(37,))]:
  p=Port(item,values,'เมื่อวาน');sheet=ConversationSheets(SheetLayout({'date':'A','item':'B','amount':'C','note':'D'},()),[(item,'Transportation','')])
- a=HistoryFirstAssistant(Settings(owner_id='mock-owner'),sheet,port=p,state=HistoryState(),clock=lambda:now[0],history_first_enabled=True,semantic_enabled=True,item_enrollment_enabled=True,raw_history_enabled=True)
+ a=HistoryFirstAssistant(Settings(owner_id='mock-owner'),sheet,port=p,state=HistoryState(),clock=lambda:now[0],history_first_enabled=True,semantic_enabled=True,item_enrollment_enabled=True,react_enabled=False,raw_history_enabled=True)
  preview=a.handle(event(1,text));assert preview.status=='preview',preview
  assert all(r['item']==item and r['date']=='2026-10-15' for r in preview.data['tool_result']['entries'])
  for r in preview.data['tool_result']['entries']:
@@ -64,7 +64,7 @@ class NamePort:
    d=c['available_drafts'][0];args={'draft_ref':d['draft_ref'],'draft_version':d['version'],'entry_ref':d['entries'][0]['entry_ref'],'category':None,'subcategory':None,'existing_item':'grab bike','resolution_step':'use_existing_item'};tool='prepare_item_enrollment'
   return {'model':MODEL_ID,'status':'completed','usage':{'input_tokens':900,'output_tokens':100},'output':[{'type':'function_call','status':'completed','name':tool,'call_id':'synthetic-call','arguments':json.dumps(args,ensure_ascii=False)}]}
 p=NamePort();sheet=ConversationSheets(SheetLayout({'date':'A','item':'B','amount':'C','note':'D'},()),[('grab bike','Transportation',''),('รถรับส่ง','Transportation','')])
-a=HistoryFirstAssistant(Settings(owner_id='mock-owner'),sheet,port=p,state=HistoryState(),clock=lambda:now[0],history_first_enabled=True,semantic_enabled=True,item_enrollment_enabled=True,raw_history_enabled=True)
+a=HistoryFirstAssistant(Settings(owner_id='mock-owner'),sheet,port=p,state=HistoryState(),clock=lambda:now[0],history_first_enabled=True,semantic_enabled=True,item_enrollment_enabled=True,react_enabled=False,raw_history_enabled=True)
 pending=a.handle(event(1,'gabr bike 37 บาท กับ รถรับส่ง 26 บาท'));assert pending.status=='clarification' and not sheet.entries
 preview=a.handle(event(2,'ใช่ครับ'));assert preview.status=='preview' and [r['amount'] for r in preview.data['tool_result']['entries']]==['37','26'] and not sheet.entries
 e=event(3,preview.data['confirm_command']);saved=a.handle(e)

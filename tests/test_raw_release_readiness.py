@@ -19,7 +19,7 @@ def offline(monkeypatch):
     monkeypatch.setattr(socket.socket,'connect',deny);monkeypatch.setattr(socket.socket,'connect_ex',deny)
 
 def app(api,*,enabled=True):
-    return create_history_cloud_run_app({**config(),'PILOT_HISTORY_STATE_ENABLED':'true','PILOT_HISTORY_ENABLED':'true' if enabled else 'false'},
+    return create_history_cloud_run_app({**config(),'PILOT_REACT_ENABLED':'false','PILOT_HISTORY_STATE_ENABLED':'true','PILOT_HISTORY_ENABLED':'true' if enabled else 'false'},
         transport=httpx.MockTransport(api.handle),secret_loader=fake_secrets,clock=lambda:api.now,raw_history_enabled=True)
 
 def test_legacy_crepe_migration_preserves_delivered_question_and_owned_facts():

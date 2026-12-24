@@ -26,10 +26,10 @@ and [table setup](tables.md).
 
 `กาแฟ 35 บาท และรถเมล์ 20 บาท เมื่อวาน` prepares two entries. The assistant resolves existing Database names, asks for missing or ambiguous facts and presents the full date and amounts before saving. New names require an explicit existing/new choice and owner-supplied category/subcategory; the model cannot infer a category from the name.
 
-Before consent, an expense review states verified context from saved records and
-dates: an identical payment already saved on that date (`บันทึกไว้แล้ว: …`), the
-same name with another amount, `ไม่ได้ระบุวัน จึงใช้วันนี้ (…)`, a reused
-confirmed date, or `ใช้วันที่ … ตามที่ถามก่อนหน้า`. The last applies when the
+Before consent, an expense review shows the resolved date without assuming
+the owner omitted it. The review can also flag an identical saved payment
+(`บันทึกไว้แล้ว: …`), the same name with another amount, a reused confirmed
+date, or `ใช้วันที่ … ตามที่ถามก่อนหน้า`. The last applies when the
 planner cites the single day of the immediately preceding delivered read, such as
 `เพิ่มอีกอันนึงเป็นรถตู้ 32 บาท` right after asking about yesterday. A conditional
 request such as `เมื่อวานมีค่ารถตู้ 30 บาทหรือยัง ถ้าไม่มีเพิ่มให้หน่อย` sets
